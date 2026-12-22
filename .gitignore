@@ -1,0 +1,25 @@
+# Local runtime data and credentials
+/data/
+/previews/
+.env
+.env.*
+*.log
+*.p12
+*.pem
+
+# Generated caches
+.godot/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Local builds, packaging and local overrides
+/native/bin/
+/build/
+/dist/
+*.dSYM/
+*.pfx
+*.key
+*.mobileprovision
+*.local.json

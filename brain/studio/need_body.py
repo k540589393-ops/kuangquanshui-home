@@ -1,0 +1,234 @@
+"""Passive measurements for the three physical needs. Never makes a room request."""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import math
+from collections import deque
+
+RATES = {"satiety": 8, "energy": 5, "cleanliness": 2}
+# Hand washing deliberately leaves the whole-body meter alone.
+FIXTURES = {"dining_table": ("eat", "satiety", 40),
+            "washbasin": ("wash_hands", "cleanliness", 0),
+            "shower": ("shower", "cleanliness", 45)}
+
+
+def bounded(value):
+    return min(100, max(0, value))
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def band(value):
+    value = round(value, 8)  # Equal durations split across ticks must have the same band.
+    return "comfortable" if value >= 60 else "noticeable" if value >= 30 else "strong"
+
+
+def available(overview):
+    # Rest in place also works in a room without a bed.
+    usable = {"energy"}
+    if not overview.get("navigation_error"):
+        for room in overview.get("rooms", []):
+            for item in room.get("items", []):
+                if item.get("reachable") is True:
+                    if item.get("type") == "dining_table":
+                        usable.add("satiety")
+                    if item.get("type") == "shower":
+                        usable.add("cleanliness")
+    return sorted(usable)
+
+
+def clock(live):
+    raw = live.get("need_clock")
+    if not isinstance(raw, dict) or not isinstance(raw.get("session"), str) or not raw["session"]:
+        return None
+    if not all(number(raw.get(k)) and raw[k] >= 0 for k in ("online_s", "rest_s", "room_visit")):
+        return None
+    if raw["rest_s"] > raw["online_s"]:
+        return None
+    return {k: raw[k] for k in ("session", "online_s", "rest_s", "room_visit")}
+
+
+def advance(state, live, when, usable, mode):
+    """Accumulate deltas from one observed Godot session; never infer sleep from an appointment."""
+    prev = state.get("clock")
+    now = clock(live)
+    state["clock"] = None
+    if not now or mode == "freeze" or not live.get("home_live") or live.get("autonomy_paused") is not False:
+        return
+    now.update(at=when.timestamp(), usable=usable, mode=mode)
+    state["clock"] = now
+    if not prev or prev["session"] != now["session"]:
+        return
+    wall = now["at"] - prev["at"]
+    total = now["online_s"] - prev["online_s"]
+    rest = now["rest_s"] - prev["rest_s"]
+    # Corrections to the wall clock, long gaps and backwards counters never incur debt.
+    if (wall < 0 or wall > 660 or not 0 <= rest <= total + 1e-5 or total < 0
+            or total > wall + 2 or now["room_visit"] < prev["room_visit"]):
+        return
+    awake = max(0, total - rest) if mode == prev["mode"] == "active" else 0
+    state["active_s"] += awake
+    for key in state["enabled"]:
+        if key not in RATES:
+            continue
+        value = state["values"][key]
+        if key in usable and key in prev["usable"]:
+            value -= state["rates"][key] * awake / 3600
+        if key == "energy":
+            value += 12 * min(rest, total) / 3600
+        state["values"][key] = bounded(value)
+
+
+def _cell(x):
+    return (isinstance(x, list) and len(x) == 2
+            and all(number(v) and v >= 0 and v == int(v) for v in x))
+
+
+def remember_use(state, record):
+    """Arm only after an accepted, correlated studio request. No effect until the terminal fact."""
+    if (record.get("action") != "daily_activity" or record.get("ok") is not True
+            or record.get("decided_by") != "kuangquanshui_llm"
+            or record.get("trigger_source") not in ("scheduled_heartbeat", "focus_continuation")
+            or record.get("execution_status") != "accepted" or record.get("degraded") is not False
+            or record.get("isolated") is not state["isolated"]):
+        return
+    outcome = record["outcome"]
+    kind = outcome.get("item_type")
+    if kind not in FIXTURES:
+        return
+    action, key, _ = FIXTURES[kind]
+    receipt = outcome.get("room_receipt") or {}
+    did, obj, rid = record["decision_id"], record["target_item"], outcome.get("room_id")
+    target = receipt.get("target_interact_cell")
+    if (not did or not rid or not obj or key not in state["enabled"] or not _cell(target)
+            or outcome.get("interaction_mode") != action or outcome.get("item_id") != obj
+            or receipt.get("ok") is not True or receipt.get("execution_status") != "in_transit"
+            or receipt.get("decision_id") != did
+            or receipt.get("item_id") != obj or receipt.get("active_room_id") != rid):
+        return
+    state["pending"][did] = dict(room_id=rid, object_id=obj, item=kind, target=target,
+                                requested=action, actual=action, since=record["timestamp"])
+    if kind == "dining_table" and receipt.get("meal_managed") is True:
+        state["pending"][did]["meal_managed"] = True
+
+
+def _meal_outbox(base, pending, isolated):
+    """Read only the bounded recovery receipts committed with plate consumption."""
+    if not any(m.get("meal_managed") is True for m in pending.values()):
+        return
+    path = base / ".kitchen" / "state.json"
+    if base.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+        return
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(8 * 1024 * 1024 + 1)
+        if len(raw) > 8 * 1024 * 1024:
+            return
+        # Godot's compact JSON orders "_checksum" first. Verify the original
+        # bytes to preserve Godot's escaping and numeric format.
+        prefix, comma, body = raw.partition(b",")
+        expected = hashlib.sha256(b"{" + body).hexdigest().encode("ascii")
+        if not comma or prefix != b'{"_checksum":"' + expected + b'"':
+            return
+        ledger = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return
+    if not isinstance(ledger, dict) or not number(ledger.get("version")) or ledger["version"] != 1:
+        return
+    rows, used = ledger.get("meal_outbox"), ledger.get("used")
+    if not isinstance(rows, list) or not isinstance(used, dict):
+        return
+    for item in rows[-64:]:
+        row = item.get("row") if isinstance(item, dict) else None
+        if not isinstance(row, str) or len(row) > 8192:
+            continue
+        try:
+            if item.get("sha256") != hashlib.sha256(row.encode("utf-8")).hexdigest():
+                continue
+            event = json.loads(row)
+            if not isinstance(event, dict) or event.get("isolated") is not isolated:
+                continue
+            did = event.get("decision_id")
+            if not isinstance(did, str) or did not in pending:
+                continue
+            arm = pending[did]
+            if (arm.get("meal_managed") is True and arm["item"] == "dining_table"
+                    and arm["room_id"] == event.get("room_id") and arm["since"] == event.get("pending_since")
+                    and used.get(hashlib.sha256(did.encode("utf-8")).hexdigest()) is True
+                    and event.get("status") == "completed"):
+                yield event
+        except (ValueError, RecursionError):
+            continue
+
+
+def _terminal_events(base, pending, isolated):
+    # A terminal journal entry (including interruption) takes precedence.
+    days = set()
+    for match in pending.values():
+        day = dt.date.fromisoformat(match["since"][:10])
+        days.update((day, day + dt.timedelta(days=1)))
+    for day in sorted(days):
+        # Decode one line at a time. A torn write must not hide an earlier
+        # terminal entry (especially an interruption) from this same day.
+        path = base / ".home_life" / f"{day}.jsonl"
+        try:
+            with path.open("rb") as stream:
+                lines = deque((line for line in stream if line.strip()), maxlen=2048)
+        except FileNotFoundError:
+            continue
+        for line in lines:
+            try:
+                yield json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                continue
+    yield from _meal_outbox(base, pending, isolated)
+
+
+def settle(state, base, now):
+    pending = state["pending"]
+    if not pending:
+        return
+    for ev in _terminal_events(base, pending, state["isolated"]):
+        if not isinstance(ev, dict) or ev.get("test") or ev.get("is_test"):
+            continue
+        did, eid = ev.get("decision_id"), ev.get("event_id")
+        if not isinstance(did, str) or did not in pending or not isinstance(eid, str) or not eid:
+            continue
+        match = pending[did]
+        if (ev.get("source") != "autonomous_studio" or ev.get("isolated", state["isolated"]) is not state["isolated"]
+                or not all(ev.get(k) == match[k] for k in ("room_id", "object_id", "item", "requested"))):
+            continue
+        try:
+            start = dt.datetime.fromisoformat(ev["started"])
+            end = dt.datetime.fromisoformat(ev["ended"])
+            if not dt.datetime.fromisoformat(match["since"]) <= start <= end <= now:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        # Exactly one terminal attempt per decision, including interrupted attempts.
+        del pending[did]
+        if (eid in state["settled"] or ev.get("status") != "completed" or ev.get("outcome") != "reached"
+                or ev.get("actual") != match["actual"] or ev.get("contact") is not True
+                or ev.get("reached_target") is not True or not _cell(ev.get("target"))
+                or not _cell(ev.get("landed")) or ev["landed"] != match["target"]
+                or ev["target"] != match["target"]):
+            continue
+        _, key, amount = FIXTURES[match["item"]]
+        if key == "satiety" and match.get("meal_managed"):
+            amount = ev.get("meal_satiety")
+            if not number(amount) or amount not in (10, 20, 40):
+                continue
+        if key in state["enabled"]:
+            state["values"][key] = bounded(state["values"][key] + amount)
+            if key == "cleanliness":
+                state["last_hand_wash"] = ev["ended"]
+            state["settled"] = (state["settled"] + [eid])[-256:]
+    # Keep the bounded set of armed meals available during an interrupted save.
+    # Pausing or revoking satiety still clears these immediately in _select.
+    retained = {k for k, v in list(pending.items())[-64:] if v.get("meal_managed")}
+    state["pending"] = {k: v for k, v in pending.items()
+                        if k in retained or now - dt.datetime.fromisoformat(v["since"]) < dt.timedelta(hours=1)}

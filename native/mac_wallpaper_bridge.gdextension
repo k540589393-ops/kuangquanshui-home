@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "mac_wallpaper_bridge_init"
+compatibility_minimum = "4.3"
+reloadable = false
+
+[libraries]
+macos.debug = "res://native/bin/libmac_wallpaper_bridge.macos.dylib"
+macos.release = "res://native/bin/libmac_wallpaper_bridge.macos.dylib"

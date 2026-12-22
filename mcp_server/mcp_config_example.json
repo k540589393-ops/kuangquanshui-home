@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "kuangquanshui-room": {
+      "command": "python3",
+      "args": [
+        "/Users/example/.gemini/antigravity/scratch/kuangquanshui-home/mcp_server/room_mcp_server.py"
+      ],
+      "env": {
+        "KQS_ROOM_URL": "http://127.0.0.1:17890"
+      }
+    }
+  }
+}
