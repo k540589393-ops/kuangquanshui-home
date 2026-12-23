@@ -41,6 +41,10 @@ static func head(v:VoxelMeshBuilder)->void:
 			[3,10,7,4,4,3],[4,9,8,3,3,3],[5,7,8,3,4,2],[7,7,8,2,3,2],
 			[-3,12,7,6,4,3],[-2,10,9,5,5,2],[-2,8,10,5,5,2],[-1,7,10,3,1,2],[0,6,10,1,1,1]]:
 		block(v,b[0],b[1],b[2],b[3],b[4],b[5],LIGHT if b[1]>=12 else FOX)
+	band(v)
+
+
+static func band(v:VoxelMeshBuilder)->void:
 	# Large white cotton gathers arcing from temple to temple.
 	for i in range(-4,5):
 		var theta:=i*0.314

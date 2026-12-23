@@ -72,6 +72,12 @@ class StandbyTest(RoomFixture):
             self.assertEqual(call.call_count, 1)
             self.assertEqual(json.loads(self.st.read_text())["backoff_until"], 0)
 
+    def test_skipped_probe_does_not_claim_recovery(self):
+        self.st.write_text(json.dumps(dict(self.original, backoff_until=time.time()-1)))
+        with patch.object(studio, "run_heartbeat_with_focus", return_value={"skipped":True}):
+            self.assertNotIn("recovered_from_fault", self.schedule())
+        self.assertEqual(json.loads(self.st.read_text())["consecutive_failures"],8)
+
     def test_backup_failure_never_retries_or_resets_primary(self):
         with patch.object(studio, "run_heartbeat_with_focus", return_value=dict(
                 ok=False, degraded=True, execution_status="llm_error")) as call:
@@ -145,6 +151,65 @@ class StandbyTest(RoomFixture):
                                  trigger="manual", use_standby=True)
             self.assertTrue(result["skipped"])
             self.assertFalse(self.posts)
+
+
+
+    def test_single_429_handoff_preserves_primary_wait_and_one_decision(self):
+        self._check_handoff(studio.primary.SOURCE)
+
+    def test_paid_route_honours_retry_after_before_backup(self):
+        self._check_handoff(studio.primary.PAID)
+
+    def _check_handoff(self, route):
+        # Route identity is part of the eligibility gate. Fake that identity
+        # only while the transport, primary and backup are all intercepted.
+        (self.base / "studio_primary.json").write_text(json.dumps(route))
+        self.st.write_text(json.dumps(dict(self.original, backoff_until=time.time()-1)))
+        fault = visitor_agency.LLMCallError("HTTP 429", error_category="rate_limited",
+                                             http_status=429, retry_after_seconds=12000)
+        def decide(base, prompt, payload):
+            saved = json.loads(self.st.read_text())
+            self.assertGreater(saved["backoff_until"], time.time()+11998)
+            self.assertNotIn("owner_goal", payload)
+            return {"action":"keep_current"}
+        with patch.object(studio, "DATA_DIR", self.base), patch.object(studio, "_http_json", self.bridge), \
+                patch.object(studio.mac_workspace, "DEFAULT_WORKSPACE_ROOT", self.base / "ws"), \
+                patch.object(visitor_agency, "call_real_llm", side_effect=fault) as primary_call, \
+                patch.object(standby, "decide", side_effect=decide) as backup, \
+                patch.object(studio, "BRIDGE_URL", "http://127.0.0.1:17890"):
+            result = self.schedule()
+            self.assertTrue(result.get("ok"), result)
+            self.assertEqual(result["primary_http_status"], 429)
+            self.assertEqual(result["inference_provider"], "codex_exec")
+            self.assertEqual(self.schedule()["reason"], "rate_limited")
+            self.assertEqual(primary_call.call_count, 1)
+            self.assertEqual(primary_call.call_args.kwargs["studio_model"], route["inference_model"])
+            self.assertEqual(backup.call_count, 1)
+        self.assertEqual(len((self.base / "studio_history.jsonl").read_text().splitlines()), 1)
+        self.assertEqual([p for p, b in self.posts], ["/hold_decision"])
+        self.assertEqual(json.loads(self.st.read_text())["consecutive_failures"], 9)
+
+    def test_chat_limit_respected_by_manual_and_scheduled_studio(self):
+        (self.base/"studio_primary.json").write_text(json.dumps(studio.primary.SOURCE))
+        self.st.unlink()
+        deadline = time.time()+9000
+        (self.base/".primary_wait.json").write_text(json.dumps({"until":deadline}))
+        with patch.object(studio,"run_heartbeat_with_focus",return_value={"ok": True}) as call:
+            result = life_engine._run_scheduled_studio_if_due({}, self.state(), False)
+            self.assertEqual(result["reason"], "backoff")
+            call.assert_not_called()
+            self.assertTrue(self.schedule()["ok"])
+            self.assertTrue(call.call_args.kwargs["use_standby"])
+            self.assertEqual(json.loads(self.st.read_text())["backoff_until"], deadline)
+
+    def test_global_never_immediately_retries_429(self):
+        import subprocess
+        proc = subprocess.CompletedProcess([], 1, stdout="", stderr="HTTP 429 retry-after: 2")
+        with patch.object(visitor_agency.subprocess, "run", return_value=proc) as call:
+            with self.assertRaises(visitor_agency.LLMCallError):
+                visitor_agency.call_real_llm("dummy", {}, studio_global=True)
+            self.assertEqual(call.call_count, 1)
+        self.assertEqual(visitor_agency._extract_retry_after_py(14400), 14400)
 
 
 if __name__ == "__main__":

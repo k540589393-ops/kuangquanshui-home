@@ -757,7 +757,7 @@ def qq_send_message(
         return {"ok": False, "execution_status": "paused_or_takeover", "error": "Paused or owner takeover active"}
     if silent_active:
         return {"ok": False, "execution_status": "silent_respected", "error": "Character is in silent mode"}
-    if presence.get("mode") in ("busy", "dnd"):
+    if presence.get("mode") != "available":
         return {"ok": False, "execution_status": f"deferred_owner_{presence.get('mode')}", "error": f"Owner is {presence.get('mode')}"}
     if not binding.get("enabled") or not str(binding.get("owner_remark", "")).strip():
         return {"ok": False, "execution_status": "binding_not_configured", "error": "Private QQ owner binding not configured"}

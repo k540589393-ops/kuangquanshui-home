@@ -3,7 +3,7 @@
 《矿泉水的家》三层自主开发环境 (Lab → Preview World → Formal World)
 
 1. 实验室 (Lab):
-   - 独立工作区（~/Documents/Kuangquanshui/workspace/）内的本地 Git 仓库与分支（隔离于宿主项目仓库，禁推远端）。
+   - 独立工作区（当前工作区的 workspace/）内的本地 Git 仓库与分支（隔离于宿主项目仓库，禁推远端）。
    - 工具链探测（python3 / node / git / godot / blender，缺项如实回报）。
    - 受控 Blender 5.x Python 建模、网格/材质检查与后台 GLB 导出。
 2. 预览世界 (Preview World):

@@ -62,11 +62,99 @@ def check(root):
     assert(main.art_studio.guest().topic == "PRIVATE_INSPIRATION")
     assert(main.art_studio.context() == {"available":true})
     assert(main.http_bridge._handle_capture_preview({}).get("error") == "private_overlay")
+    var studio = main.art_studio
+    assert(studio.request_context().state=="empty")
+    var order = {"id":"","rev":0,"op":"ask","text":"想要一张海边参考图"}
+    assert(studio.request_change(order,"a"))
+    assert(not studio.request_change(order,"a"))
+    var snapshot = studio.request_view()
+    assert(not studio.answer(snapshot,"provided","",panel._grid))
+    assert(studio.guest().topic=="PRIVATE_INSPIRATION")
+    panel.dismiss()
+    main._sync_desktop_toolbar()
+    var side = main.life_sidebar
+    assert(side._art_request.contains("她的请求"))
+    var y = 63 if side._folded else side.size.y-72
+    assert(side.activate(side.get_global_transform()*Vector2(110,y)))
+    assert(panel.visible and panel._words.text.contains("海边") and not panel._supply.visible)
     panel._withdraw()
-    assert(main.art_studio.guest().is_empty())
+    assert(not panel._post.visible and panel._supply.visible)
+    panel._answer("provided")
+    panel.import_reference("res://owner.png")
+    panel.import_reference("res://missing.png")
+    assert(panel._grid.is_empty())
+    assert(studio.request_view()==snapshot and studio.guest().is_empty())
+    panel._later.pressed.emit()
+    assert(studio.request_view().state=="later" and not studio.answer(snapshot,"declined"))
+    panel.dismiss()
+    var restored = load("res://scripts/integrations/art_studio.gd").new()
+    restored.setup(main)
+    assert(restored.ready and restored.request_view()==studio.request_view() and restored.request_notice().is_empty())
+    main._toggle_art()
+    assert(not panel._later.visible)
+    snapshot = studio.request_view()
+    assert(studio.request_change({"op":"withdraw","id":snapshot.id,"rev":snapshot.rev},"b"))
+    panel.import_reference("res://owner.png")
+    panel._answer("provided")
+    panel._process(0.01)
+    assert(panel._changed and not panel._supply.visible and panel._grid.is_empty())
+    assert(studio.guest().is_empty() and studio.request_view().state=="withdrawn")
+    assert(not restored.answer(snapshot,"declined"))
+    panel.dismiss()
+    order.id = snapshot.id
+    order.rev = studio.request_view().rev
+    assert(not studio.request_change(order,"c"))
+    order.text = "想看看白云"
+    assert(studio.request_change(order,"d"))
+    main._toggle_art()
+    panel._decline.pressed.emit()
+    assert(studio.request_view().state=="declined")
+    panel.dismiss()
+    order.id = studio.request_view().id
+    order.rev = studio.request_view().rev
+    order.text = "想看看水面的倒影"
+    var busy = FileAccess.open(studio.PRESENCE,FileAccess.WRITE)
+    busy.store_string(JSON.stringify({"mode":"dnd"}))
+    busy.close()
+    assert(studio.request_change(order,"e") and studio.request_notice().is_empty())
+    DirAccess.remove_absolute(ProjectSettings.globalize_path(studio.PRESENCE))
+    snapshot = studio.request_view()
+    assert(studio.request_change({"id":snapshot.id,"rev":snapshot.rev,"op":"edit","text":"想看看蓝色水面"},"f"))
+    assert(studio.request_notice().is_empty() and not studio.answer(snapshot,"declined"))
+    main._toggle_art()
+    snapshot = studio.request_view()
     panel._topic.text = "PRIVATE_INSPIRATION"
     panel.import_reference("res://owner.png")
-    panel._pin()
+    panel._supply.pressed.emit()
+    assert(studio.request_view().state=="provided" and studio.guest().request_id==snapshot.id)
+    assert(not studio.answer(snapshot,"provided","",panel._grid) and not studio.save_card("other",[]))
+    restored.setup(main)
+    assert(restored.ready and restored.guest()==studio.guest())
+    panel._withdraw()
+    assert(studio.request_view().state=="removed" and studio.guest().is_empty())
+    panel.dismiss()
+    order.id = snapshot.id
+    order.rev = studio.request_view().rev
+    order.text = "想看看鱼塘"
+    assert(studio.request_change(order,"g"))
+    assert(studio.request_notice().route=="art_request")
+    main._focus_zone(1)
+    main.life_bubble._process(0.1)
+    assert(main.life_bubble._target.get("route")=="art_request" and actor._reference_frame.visible)
+    assert(main.life_bubble.capture_blocked)
+    if main._wallpaper_active:
+        assert(main.life_bubble.activate(main.life_bubble.get_global_rect().get_center(),true))
+        assert(not panel.visible)
+        main.desktop_mode.set_mode(1)
+        main.life_bubble._process(0.1)
+    assert(main.life_bubble.activate(main.life_bubble.get_global_rect().get_center()))
+    assert(panel.visible and not actor._reference_frame.visible and studio.request_notice().is_empty())
+    panel.dismiss()
+    main.desktop_mode.set_mode(0)
+    main._toggle_art()
+    panel._topic.text = "PRIVATE_INSPIRATION"
+    panel.import_reference("res://owner.png")
+    panel._supply.pressed.emit()
     panel.view_requested.emit()
     assert(not panel.visible and not main.camera_follow_character and main._zone_anchor == "@pan")
     assert(main._cam_distance == 9.5 and actor.global_position == start)
@@ -74,6 +162,7 @@ def check(root):
     assert(panel._topic.text == "PRIVATE_INSPIRATION")
     main._set_public_view(true)
     assert(not panel.visible and main.art_studio.guest().is_empty() and main._wallpaper_active)
+    assert(studio.request_view().is_empty() and panel._words.text.is_empty())
     main._set_public_view(false)
     assert(main.autonomy.active_decision_id.is_empty() and actor.global_position == start)
     assert(not actor._is_walking and main.autonomy._pending_owner_event.is_empty())
@@ -92,6 +181,8 @@ def check(root):
     def choose(at_easel=False, **plan):
         def synthetic(prompt, payload):
             assert "owner.png" not in json.dumps(payload) and "kitchen_key" not in json.dumps(payload)
+            assert "art_request" not in payload["kitchen"]
+            assert payload["art_request"]["state"] in ("provided","closed")
             art = payload["art_studio"]
             if at_easel:
                 assert art["topic"] == "PRIVATE_INSPIRATION" and art["preview"]["rows"][8][0] == "A" and art["preview"]["palette"]["A"] == "#0011EE"
@@ -118,17 +209,24 @@ def check(root):
         assert "owner.png" not in (data/".art_studio/inspiration.json").read_text()
         assert not choose(action="paint_canvas",room_id="studio",mode="new")["ok"]
         assert not (data/"works/canvases/active_canvas.json").exists()
+        req_path = data/".art_studio/inspiration.json"
+        before = json.loads(req_path.read_bytes())["request"]
+        assert before["state"]=="provided"
         assert choose(action="keep_current")["ok"]
+        assert json.loads(req_path.read_bytes())["request"]==before
         completed(choose(action="daily_activity",room_id="studio",item_id="easel",
                          interaction_mode="paint_inspect"),"paint_inspect")
         assert http("GET","/state")["active_room_id"]=="studio"
         ops = [dict(op="line",start=[0,0],end=[127,127],color="#EA8C22"),
                dict(op="rect",x=2,y=4,w=3,h=2,color="#1188AA"),dict(op="erase",x=2,y=4)]
-        completed(choose(True,action="paint_canvas",mode="new",artwork_id="koi",title="Koi",operations=ops),
+        completed(choose(True,action="paint_canvas",mode="new",artwork_id="koi",title="Koi",operations=ops,
+                         reinterpret=before["token"]),
                   "paint_strokes")
         original = data/"works/canvases/koi.json"
         saved = original.read_bytes()
         picture = json.loads(saved)
+        assert picture["changed_topic"]["request_id"]==before["id"]
+        assert picture["changed_topic"]["token"]==before["token"]
         assert picture["width"] == 128 and picture["pixels"][127][127]=="#EA8C22"
         # Synthetic decisions skip the production sync. Exercise the test server explicitly.
         synced = http("POST","/update_canvas",{"pixel_grid":picture["pixels"],"progress":1})
@@ -148,6 +246,10 @@ def check(root):
         completed(choose(True,action="paint_canvas",mode="new",operations=ops[:1]),"paint_strokes")
         assert saved==original.read_bytes()
         assert canvas_studio.read_canvas("",data_dir=data)["artwork_id"]!="koi"
+        assert choose(True,action="keep_current",art_request={"op":"close"})["ok"]
+        after = json.loads(req_path.read_bytes())
+        assert after["request"]["state"]=="closed" and after["card"]["request_id"]==before["id"]
+        assert "art_request" not in http("GET","/state")
         assert "PRIVATE_" not in json.dumps(http("GET","/state"))
         for log in data.glob("*.jsonl"):
             assert "PRIVATE_" not in log.read_text(),log.name

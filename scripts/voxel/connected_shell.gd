@@ -64,6 +64,8 @@ class Blocks:
 
 
 var entry: Node3D
+var hinge: Node3D
+var _leaf: Blocks
 var _entry_span := Vector2.ZERO
 var _shafts: Array[MeshInstance3D] = []
 var _lamps: Array[OmniLight3D] = []
@@ -84,6 +86,7 @@ func build(layouts: Dictionary, origins: Dictionary, styles := {}) -> void:
 	for wall in _walls:
 		visible_walls[wall.upper.get_parent().name] = wall.upper.visible
 	entry = null
+	hinge = null
 	_entry_span = Vector2.ZERO
 	_lamps.clear()
 	_shafts.clear()
@@ -247,6 +250,12 @@ func _wall(key: Vector3i, length: int, pair: Array, gaps: Array[int], left: Vect
 		upper.add_child(entry)
 		entry.position = Vector3(x,1.19,side*.236)
 		entry.rotation.y = PI if side < 0 else 0.0
+		hinge = Node3D.new()
+		upper.add_child(hinge)
+		hinge.position = Vector3(x-.60,0,side*.2)
+		hinge.set_meta("swing",-side*1.38)
+		_leaf.add_to(hinge,"FrontDoor",_material).position = -hinge.position
+		_leaf = null
 		_light(upper,Vector3(x+.74,1.99,1.06*side),3.32)
 		var mat := Blocks.new()
 		mat.face(x-.72,.010,.29,x+.72,.028,1.05,side,WOOD)
@@ -325,7 +334,8 @@ func _decorate(run: Node3D, high: Blocks, a: float, b: float, side: int, rid: St
 			if span.y-span.x >= 1.61:
 				x = span.x+.81
 				_entry_span = Vector2(x,side)
-				Cottage.entry(high,side,x)
+				_leaf = Blocks.new()
+				Cottage.entry(high,side,x,_leaf)
 				if span.y-x>1.17:
 					Cottage.lantern(high,side,x+.99)
 				return

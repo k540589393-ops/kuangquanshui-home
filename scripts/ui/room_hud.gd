@@ -473,7 +473,7 @@ func _update_presence_button() -> void:
 		"dnd":
 			_presence_btn.text = "🔕 勿扰"
 		_:
-			_presence_btn.text = "🟢 可交流"
+			_presence_btn.text = "🟢 可交流" if _presence_mode=="available" else preload("res://scripts/integrations/quiet_company.gd").MODES.get(_presence_mode,"忙碌")
 
 
 func set_reading_mode(active: bool) -> void:
@@ -493,6 +493,7 @@ const CHAT_STATUS := {
 	"timeout":"模型超时，消息已保留",
 	"invalid":"模型返回异常，消息已保留",
 	"unavailable":"模型暂不可用，消息已保留",
+	"cooling":"主模型限流，消息已保留，尚未送达",
 	"failed":"对话处理失败，消息已保留",
 	"project_failed":"项目保存失败，未能完成对话",
 	"reply_failed":"回复保存失败，消息已保留",

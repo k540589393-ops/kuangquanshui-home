@@ -112,3 +112,71 @@ class Initiative(RoomFixture):
         for gate in [{"active_room_id":"bathroom"},{"silent_mode":{"active":True}},{"autonomy_paused":True}]:
             self.assertIsNone(idea.prepare(self.base,{},dict(live,**gate),history,isolated=True))
         self.assertIsNone(idea.prepare(self.base,{},live,history,isolated=False))
+
+    def test_plan_is_deliberate_and_never_advances_on_its_own(self):
+        self.decide_once(dict(op="save", interest="木头的纹路", goal="画几幅画", steps=["试色","比较"]))
+        for change in (None, dict(op="advance", id="n1", step="比较"),
+                       dict(op="save", id="n1", steps=["坏计划"]*6)):
+            self.decide_once(change)
+        self.decide_once(dict(op="advance", id="n1", step="试色"))
+        self.assertEqual(self.payloads[-1]["initiative"]["active"][0]["steps"], ["试色","比较"])
+        self.decide_once(dict(op="pause", id="n1"))
+        self.assertEqual(self.payloads[-1]["initiative"]["active"][0]["steps"], ["比较"])
+        self.decide_once(dict(op="advance", id="n1", step="比较"))
+        self.assertFalse(self.payloads[-1]["initiative"]["active"])
+        self.decide_once(dict(op="resume", id="n1"))
+        self.decide_once()
+        self.assertEqual(self.payloads[-1]["initiative"]["active"][0]["steps"], ["比较"])
+        self.assertTrue(all(p[0]=="/hold_decision" for p in self.posts))
+
+    def test_interest_days_survive_reload_without_converting_visits_to_preferences(self):
+        def turn(day, change):
+            payload = {"now":day+"T11:00:00"}
+            ticket = idea.prepare(self.base,payload,{"autonomy_paused":False},[],isolated=True)
+            idea.finish(self.base,ticket,change,dict(ok=True, isolated=True,trigger_source="scheduled_heartbeat",
+                                                     action="do_nothing"))
+            return payload["initiative"]["active"]
+        turn("2026-12-20", dict(op="save", interest="陶艺"))
+        for day in ("21","21","23"):
+            turn("2026-12-"+day, dict(op="revisit",id="n1"))
+        self.assertEqual(turn("2026-12-24", dict(op="save",id="n1",interest="速写"))[0]["days"],
+                         ["2026-12-20","2026-12-21","2026-12-23"])
+        self.assertEqual(turn("2026-12-25", None)[0]["days"],["2026-12-24"])
+
+    def test_verified_connection_private_selective_and_reversible(self):
+        token = "c"*64
+        events = [dict(token=token, kind="play", estimate={"company":1}),
+                  dict(token="d"*64,kind="cat_watch"),dict(token="e"*64,kind="dialogue",estimate={})]
+        def turn(change=None, enabled=True, mode="available"):
+            view = {"tracking":["company"] if enabled else [], "experiences":events}
+            ticket = dict(view=view, trigger="scheduled_heartbeat")
+            with patch.object(autonomous_studio.needs, "prepare", return_value=ticket), \
+                    patch.object(autonomous_studio.needs,"finish"), \
+                    patch.object(autonomous_studio.dialogue.dialogue_projects,"get_owner_presence",return_value={"mode":mode}):
+                self.decide_once(change)
+                return self.payloads[-1]["initiative"].get("connections")
+        for bogus in ("d"*64,"e"*64,"f"*64):
+            turn(dict(op="remember",token=bogus,preference="again"))
+        self.assertEqual(turn(dict(op="remember", token=token, preference="space")), {})
+        self.assertIsNone(turn(enabled=False))
+        self.assertIsNone(turn(mode="dnd"))
+        self.assertEqual(turn(dict(op="clear", who="cat")), {"cat":[dict(day="2026-12-22", kind="play", preference="space")]})
+        self.assertEqual(turn(), {})
+        self.assertNotIn(token, (self.base/idea.FILE).read_text())
+        self.assertNotIn('"preference"', (self.base/'studio_history.jsonl').read_text())
+
+    def test_company_invite_does_not_require_art_request(self):
+        kitchen = dict(available=True, quiet_company=dict(state="waiting",id="x",rev=2,seconds=90))
+        with patch.object(autonomous_studio.kitchen,"prepare",return_value=({"test":True}, kitchen)):
+            self.decide_once()
+        self.assertEqual(self.payloads[-1]["quiet_company"]["state"],"waiting")
+        self.assertNotIn("art_request", self.payloads[-1])
+
+    def test_live_observations_enrich_one_existing_turn_without_moving(self):
+        with patch.object(autonomous_studio.kitchen,"prepare",return_value=({"test":True},
+                          dict(available=True,plates=[{"halves":1}],stored=[],pot={"stage":"已关火"}))):
+            self.decide_once()
+        view = self.payloads[-1]["initiative"]
+        self.assertTrue(view["home"]["benches"])
+        self.assertEqual(view["daily"]["now"]["pot"],"已关火")
+        self.assertEqual([p[0] for p in self.posts],["/hold_decision"])

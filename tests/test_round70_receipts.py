@@ -180,6 +180,42 @@ print(json.dumps([v["decision_id"],v["sha256"],digest,project["next_step"],proje
         self.check([dict(event(4, "blender_model", "blender_unavailable"), ok=False)])
         self.assertEqual(self.rep["totals"]["natural"]["code_written"], 0)
 
+    def test_optional_draft_predecessor(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from studio import projects
+
+        first = dict(preview_id="draft_one", source_sha256="a" * 64)
+        prior = event(1, "scene_draft_tool", "preview_verified", op="preview_model",
+                      preview=dict(first, item_id="one", verified_preview=True,
+                                   model_sha256="mesh1", capture_sha256="photo1"))
+        prior.update(work_id="one", project_id="clay")
+        look = event(2, "inspect_visual", vision_used=True, source_sha256=first["source_sha256"],
+                     visual={"seen_views":{"main":"photo1"}})
+        look.update(work_id="draft_one", project_id="clay")
+        new = dict(preview_id="draft_two", source_sha256="b" * 64, item_id="two",
+                   verified_preview=True, model_sha256="mesh2", capture_sha256="photo2")
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = SimpleNamespace(base_dir=Path(tmp), ws_root=Path(tmp), thought="",
+                                  send_room_move=lambda *_: (True, {}))
+            for link, project, expected in [
+                (None, "clay", []), (dict(first, source_sha256=["invalid"]), "clay", []), (dict(first, source_sha256="c"*64), "clay", []),
+                (first, "other", []), (dict(first, extra="drop"), "clay", [2]),
+            ]:
+                plan = dict(op="preview_model", draft_id="two", project_id=project, revises=link)
+                response = dict(ok=True, execution_status="preview_verified", preview=new)
+                with patch.object(projects.scene_drafts, "preview_draft_model_only", return_value=response):
+                    result = projects.scene_draft_tool(ctx, plan)
+                after = event(3, "scene_draft_tool", "preview_verified")
+                after.update(work_id=result.work_id, project_id=project, outcome=result.outcome)
+                self.assertEqual(self.check([prior, look, after]), expected)
+                if not link or isinstance(link["source_sha256"], list):
+                    self.assertNotIn("revises", result.outcome["preview"])
+                if expected:
+                    self.assertEqual(result.outcome["preview"]["revises"], first)
+                    self.assertEqual(self.check([prior, after]), [])
+                self.assertNotIn("revises", new)
+
     def test_room_chain(self):
         rb = dict(ok=True, synced=True, verified=True, disk_verified=True, live_item_versions={"piece":"v"}, room_id="new", live_room_id="new")
         install = dict(ok=True, id="piece", source_sha256="v", room_id="new", live_readback=rb)

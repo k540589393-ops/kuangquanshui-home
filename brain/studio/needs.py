@@ -9,6 +9,7 @@ from contextlib import contextmanager
 
 from home_storage import atomic_write_json
 from . import need_body as body
+from . import living_needs as living
 from .state import read_jsonl
 
 KEYS = ("satiety", "energy", "cleanliness", "fun", "company")
@@ -31,6 +32,14 @@ afterglow（短暂余韵）、preference（长期偏好）。只写适合记下�
 """
 
 
+LIVING_PROMPT = living.GUIDE + """
+饱腹、精力、清洁按实际清醒时间消耗，休息时恢复精力。changes 仅记录跨档，levels 是持续状态。0 不限制行动。
+可在原有决定旁附 needs。participate 为希望保留的完整列表，限 available。rates 可以按身体项目调节每清醒小时消耗（0 到 20）。
+fun 乐趣和 company 陪伴可分别自评 0 到 100。也可用 needs.feedback 给本轮某个 token 带 enjoyed、felt_connected 布尔值。
+false 只撤销对应的估计增量，true 用明确反馈代替估计。你可以不回应。不要在公开内容引用数值、私密反馈或记录。
+"""
+
+
 # The proposal's 44/58/68/43/54 are fictional. A new subjective value stays unknown.
 def _blank(isolated):
     return dict(version=1, isolated=isolated, enabled=[], values={}, rates=dict(body.RATES),
@@ -49,7 +58,10 @@ def _policy(base):
     revision = policy.get("revision", 1)
     if not _selection(allowed, KEYS) or not allowed or type(revision) is not int or revision < 1:
         return None
+    if policy.get("mode","optional") not in ("optional","living"):
+        return None
     return {"allowed": [k for k in KEYS if k in allowed], "revision": revision,
+            "mode":policy.get("mode","optional"),
             "mtime": path.stat().st_mtime_ns}
 
 
@@ -68,7 +80,8 @@ def _journal(base, isolated):
     if root.is_symlink():
         raise ValueError("unsafe needs directory")
     root.mkdir(mode=0o700, exist_ok=True)
-    path = root / "state.json"
+    simulated = policy["mode"] == "living"
+    path = root / ("living.json" if simulated else "state.json")
     if path.is_symlink() or (root / ".lock").is_symlink():
         raise ValueError("unsafe needs file")
     with (root / ".lock").open("a") as lock:
@@ -83,6 +96,18 @@ def _journal(base, isolated):
                                for k, v in saved["values"].items())):
                 raise ValueError("invalid needs state")
             st = saved
+        elif simulated:
+            old_path = root / "state.json"
+            if old_path.is_symlink():
+                raise ValueError("unsafe legacy needs")
+            old = json.loads(old_path.read_text(encoding="utf-8")) if old_path.exists() else {}
+            if old and (old.get("version") != 1 or old.get("isolated") is not isolated):
+                raise ValueError("invalid legacy needs")
+            living.initial(st, policy, old)
+        if simulated and any(k not in st["values"] for k in st["enabled"]):
+            raise ValueError("missing simulation values")
+        if st.get("policy") and "mode" not in st["policy"] and not simulated:
+            st["policy"]["mode"] = "optional"
         changed = st.get("policy") != policy
         if changed:
             previous = st.get("policy", {})
@@ -90,6 +115,8 @@ def _journal(base, isolated):
                 st.update(offered=False, seen={})
             st.update(policy=policy, clock=None, pending={}, reset_window=True)
             _select(st, [k for k in st["enabled"] if k in policy["allowed"]], None)
+            if simulated and not st["enabled"]:
+                st["offered"] = True
         generation = st["generation"]
         yield st
         if (changed or generation != st["generation"]) and policy == _policy(base):
@@ -102,6 +129,8 @@ def _select(st, selection, when):
         st["since"][k] = when
         if k in body.RATES:
             st["values"].setdefault(k, 85)
+        elif st["policy"].get("mode") == "living":
+            st["values"].setdefault(k, 50)
     for k in set(st["enabled"]) - set(enabled):
         st["seen"].pop(k, None)
         st["since"].pop(k, None)
@@ -133,6 +162,7 @@ def _update(st, live, when, choice):
     selection = choice.get("participate")
     if _selection(selection, st["policy"]["allowed"]):
         _select(st, selection, when)
+        st["selection_explicit"] = True
     if not st["enabled"]:
         return
     for key, value in _pairs(choice.get("rates")):
@@ -163,7 +193,7 @@ def _experiences(base, st, when):
     if not any(k in st["enabled"] for k in SUBJECTIVE):
         return []
     return need_experiences.recent(base, st["since"], when, isolated=st["isolated"],
-                                   enabled=st["enabled"], excluded=st["rated"])
+                                   enabled=st["enabled"], excluded=st["rated"], living=st["policy"].get("mode")=="living")
 
 
 def _evaluate(st, choice, offered, when):
@@ -173,6 +203,10 @@ def _evaluate(st, choice, offered, when):
         for e in offered:
             if response.get("token") != e["token"] or e["token"] in st["rated"]:
                 continue
+            for k, amount in e.get("estimate", {}).items():
+                answer = response.get("enjoyed" if k=="fun" else "felt_connected")
+                if k in st["enabled"] and type(answer) is bool:
+                    st["values"][k] = body.bounded(st["values"][k] - amount)
             for k, amount in need_experiences.effects(e["kind"], response).items():
                 if k in st["enabled"] and e["timestamp"] >= st["since"][k]:
                     st["values"][k] = body.bounded(st["values"].get(k, 50) + amount)
@@ -216,7 +250,7 @@ def _valid_root(base, trigger, root, isolated):
 @_optional
 def observe(base, live, now_iso, mode, *, isolated=False):
     """Observe a skipped turn without calling the model or presenting a notice."""
-    if not (base / ".needs/state.json").is_file():
+    if not any((base / ".needs" / name).is_file() for name in ("state.json", "living.json")):
         return
     with _journal(base, isolated) as st:
         if not st or not st["enabled"]:
@@ -248,6 +282,7 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
         now = dt.datetime.fromisoformat(now_iso)
         usable = body.available(payload.get("world_overview") or {})
         body.settle(st, base, now)
+        before = st["active_s"]
         body.advance(st, live, now, usable, "active")
         _expire(st, live)
         st["generation"] += 1
@@ -257,11 +292,19 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
         bands = {k: body.band(st["values"][k]) for k in st["enabled"] if k in body.RATES}
         changes = {k: v for k, v in bands.items() if v != st["seen"].get(k)}
         experiences = _experiences(base, st, now_iso)
+        if st["policy"]["mode"] == "living":
+            # Automatic readings are not a claim that she opted in or rated anything.
+            view.pop("participating")
+            view["tracking"] = list(st["enabled"])
+            experiences = living.sample(base, st, now, experiences, st["active_s"] - before)[-5:]
+            view.update(living.view(st))
         if st["enabled"]:
             view.update(changes=changes, experiences=experiences,
                         rates={k: st["rates"][k] for k in st["enabled"] if k in body.RATES},
                         notes={k: n["text"] for k, n in st["notes"].items()},
                         ratings={k: st["values"].get(k) for k in st["enabled"] if k in SUBJECTIVE})
+        if st["policy"]["mode"] == "living":
+            view.pop("ratings", None)
         return dict(generation=st["generation"], policy=st["policy"], view=view, bands=bands,
                     experiences=experiences, when=now_iso, isolated=isolated)
 

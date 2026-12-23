@@ -825,12 +825,7 @@ func _handle_get_dialogue() -> Dictionary:
 			if parsed is Dictionary:
 				_chat_delivery(parsed)
 				msgs.append(parsed)
-	var pres_path := ProjectSettings.globalize_path("res://data/owner_presence.json")
-	var presence := { "mode": "available" }
-	if FileAccess.file_exists(pres_path):
-		var p = JSON.parse_string(FileAccess.get_file_as_string(pres_path))
-		if p is Dictionary:
-			presence = p
+	var presence := preload("res://scripts/integrations/quiet_company.gd").read_presence()
 	var reg_path := ProjectSettings.globalize_path("res://data/projects/registry.json")
 	var projects: Array = []
 	if FileAccess.file_exists(reg_path):
@@ -856,18 +851,11 @@ func _handle_get_mac_permissions() -> Dictionary:
 
 
 func _handle_set_owner_presence(body: Dictionary) -> Dictionary:
-	var mode := str(body.get("mode", "available")).strip_edges().to_lower()
-	if not (mode in ["available", "busy", "dnd"]):
-		return { "_status": 400, "ok": false, "error": "mode must be available, busy, or dnd" }
-	var payload := { "mode": mode, "updated_at": Time.get_datetime_string_from_system() }
-	var p := ProjectSettings.globalize_path("res://data/owner_presence.json")
-	var tmp := p + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(payload, "\t"))
-		f.close()
-		DirAccess.rename_absolute(tmp, p)
-	return { "ok": true, "owner_presence": payload }
+	var mode := str(body.get("mode","")).strip_edges().to_lower()
+	var result := preload("res://scripts/integrations/quiet_company.gd").write_presence(mode)
+	if result.get("ok") and get_parent()!=null and get_parent().get("company")!=null:
+		get_parent().company.sync_mode()
+	return result
 
 
 func _handle_set_mac_automation(body: Dictionary) -> Dictionary:
@@ -1122,7 +1110,7 @@ func _handle_capture_preview(body: Dictionary) -> Dictionary:
 		return {"_status":409,"ok":false,"error":"private_overlay"}
 	if (get_parent().hud.need_panel.capture_blocked or get_parent().kitchen_panel.capture_blocked
 			or get_parent().lounge_panel.capture_blocked or get_parent().life_bubble.capture_blocked
-			or get_parent().appearance_panel.capture_blocked or get_parent().api_panel.capture_blocked or get_parent().goal_panel.capture_blocked or get_parent().foyer_panel.capture_blocked or get_parent().art_panel.capture_blocked or get_parent().workshop_panel.capture_blocked
+			or get_parent().appearance_panel.capture_blocked or get_parent().api_panel.capture_blocked or get_parent().company_panel.capture_blocked or get_parent().goal_panel.capture_blocked or get_parent().foyer_panel.capture_blocked or get_parent().art_panel.capture_blocked or get_parent().workshop_panel.capture_blocked
 			or (get_parent().hud.reading_mode and get_parent().hud._chat_panel.is_visible_in_tree())):
 		return {"_status": 409, "ok": false, "error": "private_overlay"}
 	var raw_name := str(body.get("name", "live_check")).get_file().get_basename()
@@ -1136,6 +1124,8 @@ func _handle_capture_preview(body: Dictionary) -> Dictionary:
 	if img == null or img.is_empty():
 		return { "_status": 500, "ok": false, "error": "Empty viewport image" }
 	get_parent().life_sidebar.mask_preview(img)
+	get_parent().spot_card.mask_preview(img)
+	get_parent().handplay.mask_preview(img)
 	var dir_abs := ProjectSettings.globalize_path("res://previews")
 	DirAccess.make_dir_recursive_absolute(dir_abs)
 	var out_abs := dir_abs.path_join(safe_name + ".png")

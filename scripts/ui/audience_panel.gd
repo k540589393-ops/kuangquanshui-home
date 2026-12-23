@@ -73,7 +73,6 @@ var _preview_tex_path := ""
 var _prev_compare_tex: Texture2D = null
 var _prev_compare_path := ""
 var _stamp := -1
-var _feed_stamp := -1
 var _day := ""
 var _poll := 0.0
 var _refresh := 0.0
@@ -128,6 +127,7 @@ func set_privacy_veil(active: bool) -> void:
 
 
 func sync_veil_from_overlay(active: bool) -> void:
+	_poll=0.
 	privacy_veil = active
 	if active:
 		_clear_cached_state()
@@ -145,12 +145,17 @@ func handle_desktop_click(pos: Vector2) -> bool:
 
 
 func _clear_cached_state() -> void:
+	_result = ""
+	_clear_live_cards()
+
+
+func _clear_live_cards() -> void:
 	_feed = {}
 	_feed_active = false
 	_tool_active = false
 	_mind_active = false
 	_phase = "veiled" if privacy_veil else "idle"
-	_result = ""
+	_mind_toggle_rect=Rect2()
 	_preview_tex = null
 	_preview_tex_path = ""
 	_prev_compare_tex = null
@@ -271,26 +276,18 @@ func _load_tex_cached(path_str: String, is_compare: bool) -> void:
 
 
 func _refresh_live_feed() -> void:
-	if not FileAccess.file_exists(LIVE_FEED):
-		_feed = {}
-		_feed_active = false
-		_phase = "idle"
+	var parsed:=preload("res://scripts/ui/privacy_veil.gd").read_feed()
+	if parsed.is_empty():
+		_clear_live_cards()
 		return
-	var txt := FileAccess.get_file_as_string(LIVE_FEED)
-	var parsed = JSON.parse_string(txt)
-	if not (parsed is Dictionary):
-		# Fail closed on corrupted feed!
-		privacy_veil = true
+	if parsed.get("privacy_veil",false):
+		privacy_veil=true
 		_clear_cached_state()
 		return
 	if resident_cutoff!="" and str(parsed.get("updated_at","")).left(19)<=resident_cutoff:
 		_clear_cached_state()
 		return
 	_feed = parsed
-	if typeof(_feed.get("privacy_veil")) == TYPE_BOOL and _feed.get("privacy_veil") == true:
-		privacy_veil = true
-		_clear_cached_state()
-		return
 	var exp_str := str(_feed.get("expires_at", ""))
 	var tool_exp_str := str(_feed.get("tool_expires_at", ""))
 	if tool_exp_str.is_empty() and not _feed.has("tool_expires_at"):
@@ -345,16 +342,15 @@ func _process(delta: float) -> void:
 	_poll = 1.5
 	var day := Time.get_date_string_from_system()
 	var stamp := FileAccess.get_modified_time(HISTORY) if FileAccess.file_exists(HISTORY) else 0
-	var fstamp := FileAccess.get_modified_time(LIVE_FEED) if FileAccess.file_exists(LIVE_FEED) else 0
 	if _day != day or _stamp != stamp:
 		_day = day
 		_stamp = stamp
 		_result = _latest(day) if stamp else ""
 		queue_redraw()
-	if _feed_stamp != fstamp or _feed_active:
-		_feed_stamp = fstamp
+	if not privacy_veil:
+		var previous:=[_feed,_tool_active,_mind_active,privacy_veil]
 		_refresh_live_feed()
-		queue_redraw()
+		if previous!=[_feed,_tool_active,_mind_active,privacy_veil]: queue_redraw()
 
 
 func _s(v: float) -> float:

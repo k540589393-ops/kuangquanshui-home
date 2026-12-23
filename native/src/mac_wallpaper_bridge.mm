@@ -215,7 +215,48 @@ static void ensure_desktop_click_monitor(void) {
         }];
 }
 
+// Return just a top edge in ten-thousandths of the pinned screen's
+// visible area. No identifiers, titles, pixels or mouse events cross the bridge.
+static char edge_source;
+static int64_t packed_edge(CGRect r, CGRect visible) {
+    if (CGRectIsEmpty(visible) || CGRectIsEmpty(r) || r.size.height < 90 ||
+        CGRectGetMinY(r) <= CGRectGetMinY(visible) || CGRectGetMinY(r) >= CGRectGetMaxY(visible)) return 0;
+    CGRect clipped = CGRectIntersection(r,visible);
+    if (CGRectIsEmpty(clipped) || clipped.size.width < 180) return 0;
+    auto unit = [](double x) { return int64_t(llround(x * 10000)); };
+    int64_t left = unit((CGRectGetMinX(clipped)-visible.origin.x)/visible.size.width);
+    int64_t right = unit((CGRectGetMaxX(clipped)-visible.origin.x)/visible.size.width);
+    int64_t top = unit((CGRectGetMinY(clipped)-visible.origin.y)/visible.size.height);
+    return (left << 32) | (right << 16) | top;
+}
+
+static int64_t visible_edge() {
+    if (![NSThread isMainThread] || !g_is_wallpaper_pinned.load()) return 0;
+    if (@available(macOS 10.15, *)) {
+        if (!CGPreflightScreenCaptureAccess()) return 0;
+    } else return 0;
+    NSScreen *screen = g_pinned_window.screen;
+    if (!screen || !NSScreen.screens.count) return 0;
+    CGRect visible = screen.visibleFrame;
+    visible.origin.y = NSMaxY(NSScreen.screens.firstObject.frame)-CGRectGetMaxY(visible);
+    pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    if (front<=0 || front==getpid()) return 0;
+    NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary *item in list) {
+        if ([item[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=front ||
+            [item[(__bridge NSString *)kCGWindowLayer] intValue]!=0 ||
+            [item[(__bridge NSString *)kCGWindowAlpha] doubleValue]<0.1) continue;
+        NSDictionary *box = item[(__bridge NSString *)kCGWindowBounds];
+        CGRect frame;
+        if (box && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)box,&frame))
+            return packed_edge(frame,visible);
+    }
+    return 0;
+}
+
 static int64_t poll_desktop_input(void *method) {
+    if (method == &edge_source) return visible_edge();
     if (method == &orbit) return orbit.poll();
     if (method == &gesture) return gesture.poll();
     if (method == &g_pending_desktop_scroll) return g_pending_desktop_scroll.exchange(0);
@@ -506,6 +547,7 @@ static void initialize_level(void *userdata, GDExtensionInitializationLevel p_le
         {"poll_desktop_scroll", &g_pending_desktop_scroll},
         {"poll_desktop_drag", &gesture},
         {"poll_desktop_orbit", &orbit},
+        {"desktop_window_edge", &edge_source},
     };
     for (const auto &input : polls) {
         RawStringName mname, ret_name;

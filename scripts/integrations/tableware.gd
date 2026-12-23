@@ -67,6 +67,8 @@ static func valid(data:Dictionary) -> bool:
 
 
 static func occupied(data:Dictionary,uid:String,slot:int) -> bool:
+	for p in data.get("market",{}).get("items",{}).values():
+		if p.at==uid and p.slot==slot: return true
 	for p in data.get("tableware",{}).get("pieces",{}).values():
 		if p.at==uid and p.slot==slot: return true
 	return false

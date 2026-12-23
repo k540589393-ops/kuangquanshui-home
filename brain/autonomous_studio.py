@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
 import hashlib
 import json
@@ -22,7 +23,7 @@ import mac_workspace
 import sleep_schedule
 import visitor_agency
 import work_linker
-from studio import initiative, owner_goal
+from studio import art_request, daily_context, initiative, owner_goal, work_share, spot
 from studio import activity, dialogue, facilities, kitchen, lab, mac_apps, needs, projects, rooms, primary, standby, workspace, world, workshop
 from studio.context import ActionContext, ActionResult
 from studio.planning import SYSTEM_PROMPT, build_payload
@@ -109,6 +110,7 @@ def step(
     focus_root_decision_id: str = "",
     now_iso_override: str = "",
     use_standby: bool = False,
+    on_limit=None,
 ) -> dict:
     """Execute one autonomous studio heartbeat driven strictly by the real LLM."""
     base_dir = data_dir or DATA_DIR
@@ -192,6 +194,13 @@ def step(
         user_payload["workshop"] = workshop.context(base_dir)
     canvas_versions = {row["artwork_id"]: row.get("version") for row in user_payload.get("all_canvases", [])}
     meal_sources = {}
+    request_view = request_ticket = None
+    share_view = share_ticket = None
+    hand_view = hand_rev = None
+    spot_view = spot_offer = None
+    card_view = card_rev = None
+    company_view = company_ticket = None
+    desktop_entry = None
     kitchen_auth = {}
     lounge_view = {}
     appearance_view = {}
@@ -211,6 +220,26 @@ def step(
                 user_payload["facilities"] = {**objects, "sources":facilities.sources(base_dir,is_isolated)}
                 workshop.link_inventory(user_payload.get("workshop", {}), objects, kitchen_view)
                 prompt += facilities.PROMPT
+                from studio import anniversaries
+                seen = objects.get("occasions", {})
+                market = objects.get("market", {}).get("occasions", {})
+                due = anniversaries.due(base_dir, is_isolated, now_iso)
+                options = [dict(token=k, kind=p["kind"], origin=p["origin"]) for k, p in due.items()
+                           if all(log.get(p["kind"], {}).get("day", "")[:4] < now_iso[:4]
+                                  for log in (seen, market))]
+                if options:
+                    user_payload["facilities"]["anniversaries"] = options
+                    prompt += anniversaries.PROMPT
+            desktop_entry = kitchen_view.pop("desktop_entry", None)
+            if isinstance(desktop_entry, dict) and desktop_entry.get("state") in ("home", "outside"):
+                user_payload["desktop"] = {"state": desktop_entry["state"], "activity": desktop_entry.get("activity")}
+                prompt += "\ndesktop 是玄关通往桌面的可选通道。home 时愿意出门可选 action=world_expand，op=desktop_visit。可同时附 desktop_activity 为 stroll 沿屏幕边走、sit 坐在窗口边晃腿（无合适窗口时坐在屏幕边）、idle 停留，省略则停留。outside 时可用 op=desktop_activity 搭配上述选项或 show 举起仍在分享的画。op=desktop_return 回家，keep_current 保持。换活动、进入隐私状态或桌面不可用时收起显示。不会读取屏幕内容。无需出门。\n"
+            hand_view = kitchen_view.pop("handplay", None)
+            spot_view = kitchen_view.pop("spot_invite", None)
+            card_view = kitchen_view.pop("postcard", None)
+            company_view = kitchen_view.pop("quiet_company", None)
+            share_view = kitchen_view.pop("work_share", None)
+            request_view = kitchen_view.pop("art_request", None)
             inspiration = kitchen_view.pop("art_studio", None)
             if isinstance(inspiration, dict) and inspiration.get("available") is True:
                 user_payload["art_studio"] = inspiration
@@ -250,29 +279,85 @@ def step(
             prompt += kitchen.PROMPT
     if ticket and not ticket.get("dormant"):
         user_payload["life_needs"] = ticket["view"]
-        prompt += needs.PROMPT
+        if ticket["view"].get("mode") == "living":
+            prompt += needs.LIVING_PROMPT
+        else:
+            prompt += needs.PROMPT
     elif ticket:
         prompt += needs.SETTINGS
     if initiative_ticket:
         prompt += initiative.PROMPT
+    if scheduled_room and not letter:
+        if (trigger == "scheduled_heartbeat" and isinstance(hand_view, dict)
+                and type(hand_view.get("rev")) is int and hand_view.get("kind") in ("wave","flower","game")
+                and user_payload.get("owner_presence", {}).get("mode") != "dnd"):
+            hand_rev = hand_view["rev"]
+            user_payload["handplay"] = hand_view["kind"]
+            prompt += '\nhandplay 是玩家刚才的互动，wave 挥手，flower 纸花，game 猜拳。可以忽略，保留原本安排。愿意时可在决定顶层另附 hand_reply={"op":"wave","text":"给玩家看的话"}。op 可选 wave 挥手、nod 点头、glance 看一眼、tilt 歪头、pass 婉拒、say 只说话。纸花还可 accept 收下，猜拳还可 rock 石头、scissors 剪刀或 paper 布。text 可省略，单行最多40字，不含私人内容。\n'
+        spot_offer = spot.prepare(spot_view, user_payload, trigger, room_state)
+        if spot_offer:
+            prompt += spot.PROMPT
+    if (scheduled_room and not letter and trigger == "scheduled_heartbeat"
+            and isinstance(card_view, dict) and type(card_view.get("rev")) is int
+            and user_payload.get("owner_presence", {}).get("mode") != "dnd"):
+        card_rev = card_view.pop("rev")
+        user_payload["postcard"] = card_view
+        prompt += '\npostcard 是玩家留给你的贴纸画，三行六列，从左上到右下按行编号 1 到 18。愿意接画时可在原决定顶层附 postcard={"op":"put","stamp":"贴纸英文键","cell":空格编号}，从 stamps 和 free 自选一个。也可用 {"op":"decline"} 婉拒，或忽略。贴纸会给玩家看，不必走动或改变安排。\n'
+    # Preserve the ordinary standby context before adding primary-only material.
+    backup_input = None
+    if (on_limit and scheduled_room and not use_standby and not is_isolated
+            and room_state.get("autonomy_paused") is False and standby.authorized(base_dir)):
+        backup_input = (prompt, copy.deepcopy(user_payload))
+    relation_offer = None
     owner_ticket = None
     if scheduled_room and not letter and not use_standby:
+        request_ticket = art_request.prepare(base_dir, room_state, request_view, user_payload)
+        if request_ticket:
+            prompt += art_request.PROMPT
+        if art_request.social_allowed(base_dir, room_state):
+            if daily_context.enrich(initiative_ticket, user_payload, room_state, initiative_history, is_isolated):
+                prompt += daily_context.PROMPT
+            relation_offer = initiative.connections(initiative_ticket, user_payload)
+            if relation_offer is not None:
+                prompt += initiative.RELATION_PROMPT
+            if (isinstance(company_view, dict) and company_view.get("state") in ("waiting","joined")
+                    and isinstance(company_view.get("id"), str) and type(company_view.get("rev")) is int
+                    and user_payload.get("owner_presence", {}).get("mode") != "dnd"):
+                company_ticket = {k: company_view[k] for k in ("id","rev")}
+                user_payload["quiet_company"] = {k: company_view.get(k) for k in ("state","mode","remaining","seconds")}
+                prompt += "\nquiet_company 是玩家发起的安静共处邀请。waiting 可在正常决定顶层附 quiet_company={\"op\":\"join\"} 加入，或 decline 拒绝，也可忽略。joined 随时可以 leave 离开。双方可以各忙各的，无需说话、移动、同桌或改变原本的决定。remaining 与 seconds 为秒。\n"
+            share_ticket = work_share.prepare(share_view, user_payload)
+            if share_ticket:
+                prompt += work_share.PROMPT
         owner_ticket = owner_goal.prepare(base_dir, room_state, user_payload)
         if owner_ticket:
             prompt += owner_goal.PROMPT
-    use_global = False
+    use_global = None
     try:
         if not use_standby and not is_isolated and llm_callable is None and http_callable is None:
-            use_global = primary.enabled(base_dir)
+            use_global = primary.selected(base_dir)
         if use_global or use_standby:
+            if use_global:
+                try:
+                    plan = visitor_agency.call_real_llm(prompt, user_payload, studio_global=True,
+                                                        studio_model=use_global["inference_model"])
+                except visitor_agency.LLMCallError as exc:
+                    if not (on_limit and exc.error_category == "rate_limited" and exc.http_status == 429
+                            and on_limit(exc) and backup_input and primary.selected(base_dir) == use_global):
+                        raise
+                    current = http_fn("GET", "/state", None)
+                    if any(current.get(k) != room_state.get(k) for k in (
+                            "room_pid", "home_live", "autonomy_paused", "active_room_id", "world_version", "room_layout")):
+                        raise
+                    prompt, user_payload = backup_input
+                    owner_ticket = request_ticket = share_ticket = company_ticket = None
+                    use_standby = True
+                if primary.selected(base_dir) != use_global:
+                    raise visitor_agency.LLMCallError("Primary disabled", error_category="primary_stale")
             if use_standby:
                 plan = standby.decide(base_dir, prompt, user_payload)
                 if not isinstance(plan.get("action"), str) or plan.get("action") not in KNOWN_ACTIONS:
                     raise visitor_agency.LLMCallError("Unknown studio action", error_category="standby_format")
-            else:
-                plan = visitor_agency.call_real_llm(prompt, user_payload, studio_global=True)
-                if not primary.enabled(base_dir):
-                    raise visitor_agency.LLMCallError("Primary disabled", error_category="primary_stale")
             current = http_fn("GET", "/state", None) if apply_to_room else {}
             if apply_to_room and (current.get("home_live") is not True or current.get("autonomy_paused") is not False
                     or any(current.get(k) != room_state.get(k)
@@ -319,8 +404,10 @@ def step(
         }
         if use_standby:
             degraded.update(standby.SOURCE)
+            if use_global:
+                degraded["primary_http_status"] = 429
         elif use_global:
-            degraded.update(primary.SOURCE)
+            degraded.update(use_global)
         append_jsonl(hist_path, degraded)
         append_jsonl(trace_path, degraded)
         needs.finish(base_dir, room_state, ticket, None, degraded)
@@ -328,6 +415,12 @@ def step(
 
     # This private side field is not a tool call, an audience message or a history entry.
     plan = dict(plan)
+    hand_reply = plan.pop("hand_reply", None)
+    spot_reply = plan.pop("spot_reply", None)
+    card_choice = plan.pop("postcard", None)
+    company_choice = plan.pop("quiet_company", None)
+    share_choice = plan.pop("work_share", None)
+    request_choice = plan.pop("art_request", None)
     goal_reply = plan.pop("owner_response", None)
     if owner_ticket and goal_reply is not None and not owner_goal.current(base_dir, owner_ticket):
         return {"ok": False, "skipped": True, "reason": "goal_changed",
@@ -351,9 +444,10 @@ def step(
     action = str(plan.get("action", "")).strip()
     # Do not copy a private draft into the thought/history channel.
     private_page = (plan.get("facility") if isinstance(plan.get("facility"), dict) else {}).get("op") in (
-        "begin_page", "read_page", "append_page", "share_page", "hide_page"
+        "day_letter", "celebrate_day", "begin_page", "read_page", "append_page", "share_page", "hide_page"
     )
     private_supplies = (plan.get("facility") if isinstance(plan.get("facility"), dict) else {}).get("op") in (
+        "gift_wrap","gift_send","gift_craft","gift_cancel","gift_accept","gift_decline",
         "open_drawer","close_drawer","open_door","close_door","switch_on","switch_off","put","take","show","craft",
         "sample_pair","trial_pen","inspect_pen","keep_pen","store_pen","restore_pen","prove_pen","trace_tip","fit_tip",
         "flip_save","shut_save","desk_copy","erase_detail","keep_first","finish_day",
@@ -371,7 +465,11 @@ def step(
     if idea or "reinterpret" in plan or "inspired_by" in plan or private_page or private_supplies or "sample_id" in plan or "pen" in plan or (action == "daily_activity" and plan.get("item_id") == "shower"):
         plan.pop("thought", None)
     thought = str(plan.get("thought", "")).strip()
+    spot_ticket = None
+    if spot_offer and not (letter or idea or private_page or private_supplies or screen_choice is not None):
+        spot_ticket = dict(auth=kitchen_auth, view=spot_offer, reply=spot_reply)
     context = ActionContext(
+        spot=spot_ticket if action=="world_expand" and plan.get("op")=="visit_spot" else None,
         base_dir=base_dir, ws_root=ws_root, now_iso=now_iso, decision_id=decision_id,
         action=action, thought=thought, layout=layout, current_canvas=current_canvas,
         active_project=active_project, is_isolated=is_isolated, apply_to_room=apply_to_room,
@@ -384,6 +482,7 @@ def step(
         shared_items=(user_payload.get("facilities",{}).get("shared_items")
                       if action=="code_workspace" and plan.get("read_shared_items") is True else None),
         facility_rev=user_payload.get("facilities",{}).get("rev"),
+        desktop_entry=desktop_entry if action == "world_expand" and plan.get("op") in ("desktop_visit","desktop_return","desktop_activity") else None,
         kitchen_pid=kitchen_auth.get("room_pid"), canvas_versions=canvas_versions, meal_sources=meal_sources,
         kitchen_stock=(kitchen.stock_snapshot(kitchen_view) if kitchen_auth and action == "code_workspace"
                        and plan.get("read_kitchen_stock") is True else None),
@@ -561,16 +660,44 @@ def step(
     }
     if use_standby:
         record.update(standby.SOURCE)
+        if use_global:
+            record["primary_http_status"] = 429
     elif use_global:
-        record.update(primary.SOURCE)
+        record.update(use_global)
     if trigger == "focus_continuation":
         record["focus_root_decision_id"] = focus_root_decision_id
     project_receipt = {}
     append_jsonl(hist_path, record)
     needs.finish(base_dir, room_state, ticket, need_choice, record)
     if not (letter or idea or private_page or private_supplies or screen_choice is not None):
-        initiative.finish(base_dir, initiative_ticket, thread_change, record)
+        if use_standby or (isinstance(need_choice, dict) and "participate" in need_choice):
+            relation_offer = None
+        initiative.finish(base_dir, initiative_ticket, thread_change, record, offered=relation_offer)
         owner_goal.finish(base_dir, owner_ticket, goal_reply, record)
+        art_request.finish(http_fn, kitchen_auth, request_ticket, request_choice, record)
+        work_share.finish(http_fn, kitchen_auth, share_ticket, share_choice, record)
+        if (hand_rev is not None and record["ok"] and not record.get("degraded") and isinstance(hand_reply, dict)
+                and isinstance(hand_reply.get("op"), str)):
+            text = spot.shared(hand_reply)
+            if len(text) > 40 or "\n" in text:
+                text = ""
+            kitchen._call(http_fn, kitchen_auth, "handplay", decision=decision_id,
+                          order={"rev":hand_rev, "op":hand_reply["op"], "text":text})
+        if (spot_ticket and context.spot is None and record["ok"] and not record.get("degraded")
+                and isinstance(spot_reply, dict) and spot_reply.get("op") in ("later", "declined")):
+            spot.answer(context, spot_ticket, spot_reply["op"], spot.shared(spot_reply))
+        if (card_rev is not None and record["ok"] and not record.get("degraded") and isinstance(card_choice, dict)):
+            op = card_choice.get("op")
+            order = {"rev": card_rev, "op": op}
+            if (op == "put" and type(card_choice.get("cell")) is int and card_choice["cell"] in card_view["free"]
+                    and isinstance(card_choice.get("stamp"), str) and card_choice["stamp"] in card_view["stamps"]):
+                order.update(cell=card_choice["cell"], stamp=card_choice["stamp"])
+            if op == "decline" or "cell" in order:
+                kitchen._call(http_fn, kitchen_auth, "postcard", decision=decision_id, order=order)
+        if (record["ok"] and not record.get("degraded") and company_ticket and isinstance(company_choice,dict)
+                and company_choice.get("op") in ("join","decline","leave")):
+            kitchen._call(http_fn,kitchen_auth,"quiet_company",decision=decision_id,
+                          order=dict(company_ticket,op=company_choice["op"]))
     # Explicitly update project continuity ONLY if plan named project_id or goal_id matches an existing project!
     if action != "update_long_project":
         explicit_pid = str(plan.get("project_id") or "").strip()
@@ -619,14 +746,17 @@ def run_heartbeat_with_focus(
     step_delay_sec: float = 1.2,
     max_seconds: float = focus_session.MAX_FOCUS_SECONDS,
     use_standby: bool = False,
+    on_limit=None,
 ) -> dict:
     """Run one heartbeat and, only if Kuangquanshui explicitly chooses focus_mode,
     continue bounded autonomous focus steps with real cross-step tool feedback."""
     base_dir = data_dir or DATA_DIR
     root_id = ""
 
+    fallback = {}
+
     def focused_step(trigger):
-        nonlocal root_id
+        nonlocal root_id, use_standby
         record = step(
             apply_to_room=apply_to_room,
             data_dir=data_dir,
@@ -636,12 +766,17 @@ def run_heartbeat_with_focus(
             trigger=trigger,
             focus_root_decision_id=root_id,
             use_standby=use_standby,
+            **({"on_limit": on_limit} if on_limit else {}),
         )
+        if record.get("primary_http_status") == 429:
+            use_standby = True
+        if on_limit and use_standby:
+            fallback.update(degraded=bool(record.get("degraded")), execution_status=record.get("execution_status"))
         if trigger != "focus_continuation":
             root_id = record.get("decision_id", "")
         return record
 
-    return focus_session.run_with_focus(
+    result = focus_session.run_with_focus(
         focused_step,
         base_dir=base_dir,
         apply_to_room=apply_to_room,
@@ -650,6 +785,9 @@ def run_heartbeat_with_focus(
         step_delay_sec=step_delay_sec,
         max_seconds=max_seconds,
     )
+    if fallback:
+        result["standby_after_limit"] = fallback
+    return result
 
 
 def main() -> None:

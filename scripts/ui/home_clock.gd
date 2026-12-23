@@ -3,6 +3,8 @@ extends Control
 ## suspend, a daylight-saving transition, or a manual change to the Mac clock.
 signal resume_requested
 const WEEK := ["周日","周一","周二","周三","周四","周五","周六"]
+const Outside := preload("res://scripts/integrations/outside.gd")
+var sky := {}
 var minute := -1
 var date := ""
 var time_text := ""
@@ -30,7 +32,9 @@ func _ready() -> void:
 func read_local(stamp: Dictionary) -> bool:
 	var value := int(stamp.hour)*60 + int(stamp.minute)
 	var day := "%02d月%02d日  %s" % [stamp.month,stamp.day,WEEK[stamp.weekday]]
-	if value == minute and date == day: return false
+	var current := Outside.forecast(stamp)
+	if value == minute and date == day and sky == current: return false
+	sky = current
 	minute = value
 	date = day
 	time_text = "%02d:%02d" % [stamp.hour,stamp.minute]
@@ -84,7 +88,17 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	draw_style_box(_plate,Rect2(Vector2.ZERO,size))
 	var center := Vector2(27,27)
-	if period == "night":
+	if sky.get("weather","晴")!="晴":
+		var cloud:=Color("#7695b4" if period!="night" else "#65749d")
+		draw_circle(center+Vector2(-8,-1),6,cloud,true,-1,true)
+		draw_circle(center+Vector2(0,-5),9,cloud,true,-1,true)
+		draw_circle(center+Vector2(8,-1),6,cloud,true,-1,true)
+		draw_rect(Rect2(center+Vector2(-8,-3),Vector2(16,8)),cloud)
+		for dx in [-7,0,7]:
+			var drop:=center+Vector2(dx,8)
+			if sky.weather=="雨": draw_line(drop,drop+Vector2(-2,5),Color("#417fae"),2,true)
+			if sky.weather=="雪": draw_circle(drop+Vector2(0,2),2,Color("#74b9d6"),true,-1,true)
+	elif period == "night":
 		draw_circle(center,12,Color("#6476ac"),true,-1,true)
 		draw_circle(center+Vector2(5,-4),10,_plate.bg_color,true,-1,true)
 		draw_circle(center+Vector2(8,-6),2,Color("#e2a441"))
@@ -98,6 +112,7 @@ func _draw() -> void:
 	draw_string(_font,Vector2(131,33),date,HORIZONTAL_ALIGNMENT_CENTER,108,15,Color("#325564"))
 	if synced:
 		var phase_name: String = {"morning":"晨光","sunny":"白天","golden":"黄昏","night":"夜晚"}.get(period,"")
+		if not sky.is_empty(): phase_name=sky.season+"·"+sky.weather
 		draw_string(_font,Vector2(244,33),phase_name,HORIZONTAL_ALIGNMENT_CENTER,48,15,Color("#137671"))
 	else:
 		draw_style_box(_button,Rect2(244,12,52,30))

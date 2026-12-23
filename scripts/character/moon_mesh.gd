@@ -12,6 +12,7 @@ const Dress := preload("res://scripts/character/moon_dress.gd")
 const StudioBob := preload("res://scripts/character/studio_bob.gd")
 const TideHair := preload("res://scripts/character/tide_hair.gd")
 const TideDress := preload("res://scripts/character/tide_dress.gd")
+const Lilac:=preload("lilac.gd")
 static var _cache := {}
 static var _paint: Material
 var _cells := PackedInt32Array()
@@ -22,22 +23,28 @@ var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
 
 
-static func part(kind: String, side := 0, tide := false, studio := false) -> Node3D:
-	var key := kind + str(side) + str(tide) + str(studio)
+static func part(kind: String, side := 0, tide := false, studio := false, special := "") -> Node3D:
+	var key := kind + str(side) + str(tide) + str(studio) + special
 	var hair = StudioBob if studio else (TideHair if tide else Hair)
 	var dress = TideDress if tide else Dress
 	if not _cache.has(key):
 		var b = new(UNIT)
 		b._cells.resize(ROW * 144)
+		if special=="bob" and kind in ["head","back"]: hair=Lilac
+		if special=="wrap" or special=="puff": dress=Lilac
 		match kind:
 			"head": hair.head(b)
 			"ear": hair.ear(b,side)
 			"tuft": hair.tuft(b)
 			"back": hair.back(b)
 			"torso": dress.torso(b)
-			"shoe": dress.shoe(b,side)
+			"shoe":
+				if special.begins_with("navy"): Lilac.shoe(b)
+				else: dress.shoe(b,side)
+				if special.ends_with("strap"): Lilac.strap(b,side)
+			"strap": Lilac.strap(b,side)
 			"arm": dress.arm(b,side)
-		_cache[key] = b._surface(kind,side,tide)
+		_cache[key] = b._surface(kind,side,tide and special not in ["wrap","strap","navystrap","basestrap"])
 	# Share immutable mesh data only. Motion replaces each instance's mesh
 	# when assigning bone weights. Never cache nodes, poses or player data.
 	if _paint == null:
@@ -176,7 +183,7 @@ func _surface(kind:String,side:int,tide:bool) -> ArrayMesh:
 		var p := _vertices[i]
 		match kind:
 			"torso": p.y -= 0.43
-			"shoe": p.y -= 32.0*0.013
+			"shoe","strap": p.y -= 32.0*0.013
 			"arm":
 				var t := clampf(-p.y/(21.0*UNIT),0.0,1.0)
 				p.x -= side*(9.0*UNIT-0.026)*t

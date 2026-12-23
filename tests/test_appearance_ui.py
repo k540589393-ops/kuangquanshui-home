@@ -77,6 +77,32 @@ func check_cancel():
 	assert(main.room_builder._finish().is_empty() and house.shell._finishes.main_room.original)
 	assert(lighting() == sun and model.snapshot() == start and not FileAccess.file_exists(model.PATH))
 
+func check_pieces():
+	var start=model.snapshot()
+	key(KEY_B)
+	click("closet")
+	click("lilac")
+	assert(actor._pieces.hair=="bob156" and actor._pieces.anklet=="foam154")
+	assert(actor._studio_bob and actor._linen and actor._bell_skirt)
+	assert(actor._face_mesh.visible and actor._left_leg.get_node("Limb/Joints").get_bone_count()==3)
+	for part in model.PIECES:
+		click(part)
+		assert(actor._pieces[part]=="base")
+		for other in model.PIECES:
+			if other!=part: assert(actor._pieces[other]!="base")
+		click(part+"+")
+	click("close")
+	assert(model.snapshot()==start and actor._pieces==start.pieces)
+	key(KEY_B)
+	click("closet")
+	click("lilac")
+	click("save")
+	assert(not panel.visible and model.snapshot().pieces==actor._pieces)
+	var again=preload("res://scripts/integrations/appearance.gd").new()
+	again.setup()
+	assert(again.snapshot()==model.snapshot())
+	assert(not model.submit("guest",{"action":"apply","changes":{"hair":"bad"},"rev":again.snapshot().rev}).ok)
+
 func check_rooms():
 	var sun = lighting()
 	key(KEY_B)
@@ -215,6 +241,8 @@ func run():
 	check_clock()
 	assert(activity() == before)
 	assert(not main.autonomy.is_paused and main.autonomy.recording_allowed)
+	check_pieces()
+	assert(activity() == before)
 	print("APPEARANCE_UI_OK")
 	quit()
 '''

@@ -4,7 +4,7 @@
 
 设计原则：
   - 优先核验真实 macOS TCC 权限（Accessibility / Automation / ScreenCapture），缺失时明确汇报缺项与系统设置路径，绝不挂起、绝不伪造成功、绝不擅自修改系统权限。
-  - 严格限制在白名单应用（QQ、TextEdit）与矿泉水独立工作区（~/Documents/Kuangquanshui/workspace/）内，支持一键暂停与主人接管（data/mac_automation_control.json）。
+  - 严格限制在白名单应用（QQ、TextEdit）与矿泉水独立工作区（当前工作区的 workspace/）内，支持一键暂停与主人接管（data/mac_automation_control.json）。
   - 每次操作遵循「观察 → 校验前置条件 → 执行 → 重新观察回读」闭环，只记录脱敏的操作经验（data/mac_ui_skills.jsonl），绝不保存私聊原文、联系人或凭据。
 """
 from __future__ import annotations

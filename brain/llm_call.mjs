@@ -20,17 +20,17 @@ function extractRetryAfterSeconds(err, combined) {
   const raw = err?.retryAfter ?? err?.retry_after ?? err?.cause?.retryAfter ?? err?.cause?.retry_after
   if (raw !== undefined && raw !== null && raw !== '') {
     const n = Number(raw)
-    if (Number.isFinite(n) && n > 0) return Math.min(7200, Math.round(n * 10) / 10)
+    if (Number.isFinite(n) && n > 0) return n
     const parsedDate = Date.parse(String(raw))
     if (Number.isFinite(parsedDate)) {
       const diff = (parsedDate - Date.now()) / 1000
-      if (diff > 0) return Math.min(7200, Math.round(diff))
+      if (diff > 0) return Math.ceil(diff)
     }
   }
   const m = combined.match(/retry[_ -]?after\s*[:=]?\s*(\d+(?:\.\d+)?)/i) || combined.match(/(\d+)\s*(?:秒后|秒再试|s\s+later)/i)
   if (m) {
     const n = Number(m[1])
-    if (Number.isFinite(n) && n > 0) return Math.min(7200, n)
+    if (Number.isFinite(n) && n > 0) return n
   }
   return null
 }
@@ -47,7 +47,9 @@ function classifyError(err) {
   let category = 'unknown_error'
   let retryable = false
 
-  if (/冷却|cooldown|账号均在冷却/i.test(combined)) {
+  if (code === 'EAGAIN' || err?.errno === -11 || /Unknown system error -11.*read|Persona engine unavailable/i.test(combined)) {
+    category = 'service_unavailable'
+  } else if (/冷却|cooldown|账号均在冷却/i.test(combined)) {
     category = 'account_cooldown'
     retryable = false
   } else if (httpStatus === 401 || httpStatus === 403 || /\b(401|403|unauthorized|forbidden)\b/i.test(combined)) {
@@ -156,7 +158,7 @@ try {
     user: userContent,
   }
   const text = req.studio_global === true
-    ? await (await import('./workbuddy_global.mjs')).throughGlobal(engine, payload)
+    ? await (await import('./workbuddy_global.mjs')).throughGlobal(engine, payload, req.studio_model)
     : await engine.callModel(payload)
 
   const cleaned = String(text || '').trim()

@@ -1,11 +1,24 @@
 """每次只执行模型已经选择的一个动作。"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, NamedTuple
 
 from . import rooms
+
+
+def with_predecessor(preview, plan):
+    """Carry only an explicit version reference. The report verifies the chain separately."""
+    prior = plan.get("revises")
+    if not preview or not isinstance(prior, dict):
+        return preview
+    pid, digest = prior.get("preview_id"), prior.get("source_sha256")
+    if (isinstance(pid, str) and re.fullmatch(r"[a-z0-9_]+", pid)
+            and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{16}(?:[a-f0-9]{48})?", digest)):
+        return dict(preview, revises={"preview_id":pid, "source_sha256":digest})
+    return preview
 
 
 class ActionResult(NamedTuple):
@@ -40,6 +53,8 @@ class ActionContext:
     shared_items: list | None = None
     canvas_versions: dict | None = None
     meal_sources: dict | None = None
+    desktop_entry: dict | None = None
+    spot: dict | None = None
 
     @property
     def sync_room(self) -> bool:

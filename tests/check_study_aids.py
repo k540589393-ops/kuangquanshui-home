@@ -18,8 +18,11 @@ PROBE = """
         if a.facility_op.is_empty() or not a.facility_contact: return
         var label=preload("res://scripts/ui/bubble_content.gd").activity(a,main.autonomy,"computer")
         if label.is_empty(): return
-        assert(label[1]==obj.label(a.facility_op))
-        var out=FileAccess.open("res://saw_"+a.facility_op,FileAccess.WRITE)
+        var closing = a.facility_op=="shelve" and a._anim_time-a._counter_started>3.84
+        assert(label[1]==("收起书页" if closing else obj.label(a.facility_op)), a.facility_op)
+        var marker = a.facility_op+("_closing" if closing else "")
+        if FileAccess.file_exists("res://saw_"+marker): return
+        var out=FileAccess.open("res://saw_"+marker,FileAccess.WRITE)
         out.store_string(label[1])
         out.close()
     )
@@ -42,6 +45,9 @@ def check(root):
     def act(op,fail=False,**fields):
         role="shelf" if op.endswith(("book","books")) or op=="shelve" else "desk"
         f=next(x for x in v["fixtures"] if x["role"]==role)
+        if op=="shelve":
+            (root/"saw_shelve").unlink(missing_ok=True)
+            (root/"saw_shelve_closing").unlink(missing_ok=True)
         record=choose(action="daily_activity",room_id=f["room_id"],item_id=f["item_id"],
                       thought="PRIVATE_IDEA",facility=dict(op=op,uid=f["uid"],**fields))
         if fail:
@@ -49,6 +55,8 @@ def check(root):
             return
         completed(record,"read" if role=="shelf" else ("computer_type" if op=="file" else "computer_observe"))
         assert (root/("saw_"+op)).read_text()
+        if op=="shelve":
+            assert (root/"saw_shelve_closing").read_text()=="收起书页"
         print(op,flush=True)
         return view()
 

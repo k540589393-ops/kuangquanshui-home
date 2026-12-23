@@ -28,6 +28,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from home_storage import recent_jsonl
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 SUGGESTIONS_PATH = DATA_DIR / "suggestions.jsonl"
@@ -51,16 +53,7 @@ def _append_jsonl(path: Path, obj: dict) -> None:
 
 
 def _read_jsonl(path: Path, limit: int = 50) -> list[dict]:
-    if not path.exists():
-        return []
-    lines = [l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
-    out = []
-    for line in lines[-limit:]:
-        try:
-            out.append(json.loads(line))
-        except Exception:
-            pass
-    return out
+    return recent_jsonl(path, limit)
 
 
 def _http_json(method: str, path: str, payload: dict | None = None, timeout: float = 5.0) -> dict:
@@ -120,7 +113,7 @@ def _extract_retry_after_py(raw_val, combined: str = "") -> float | None:
         try:
             n = float(raw_val)
             if n > 0:
-                return min(7200.0, round(n, 1))
+                return n if n < float('inf') else None
         except (TypeError, ValueError):
             pass
     m = re.search(r"retry[_ -]?after\s*[:=]?\s*(\d+(?:\.\d+)?)", combined, re.IGNORECASE) or re.search(r"(\d+)\s*(?:秒后|秒再试)", combined)
@@ -128,7 +121,7 @@ def _extract_retry_after_py(raw_val, combined: str = "") -> float | None:
         try:
             n = float(m.group(1))
             if n > 0:
-                return min(7200.0, round(n, 1))
+                return n if n < float('inf') else None
         except ValueError:
             pass
     return None
@@ -174,7 +167,7 @@ def parse_llm_bridge_error(stderr: str = "", stdout: str = "", returncode: int |
     elif http_status is not None and 500 <= http_status < 600:
         cat = "upstream_server_error"
         retryable = not (retry_after is not None and retry_after > 5.0)
-    elif re.search(r"共享账号选择服务不可用|自动切换配置无效|service.?unavailable", combined, re.IGNORECASE):
+    elif re.search(r"共享账号选择服务不可用|自动切换配置无效|service.?unavailable|unknown system error -11.*read|EAGAIN.*read", combined, re.IGNORECASE):
         cat, retryable = "service_unavailable", False
     elif re.search(r"\b(timeout|timed out|ETIMEDOUT|AbortError)\b", combined, re.IGNORECASE):
         cat, retryable = "timeout", True
@@ -201,7 +194,7 @@ def call_real_llm(
     timeout: float = 45.0,
     max_retries: int = 1,
     retry_backoff_sec: float = 1.5,
-    *, studio_global: bool = False,
+    *, studio_global: bool = False, studio_model: str | None = None,
 ) -> dict:
     """Invoke the shared persona-engine LLM with sanitized error classification and bounded
     retry strictly on transient errors (NEVER retrying auth/cooldown or long server Retry-After)."""
@@ -209,6 +202,8 @@ def call_real_llm(
     request = {"system": system_prompt, "user": user_payload}
     if studio_global:
         request["studio_global"] = True
+        if studio_model is not None:
+            request["studio_model"] = studio_model
     req_input = json.dumps(request, ensure_ascii=False)
     total_attempts = max(1, int(max_retries) + 1)
     last_err: LLMCallError | None = None
@@ -276,7 +271,8 @@ def call_real_llm(
 
         # Fail fast on non-retryable errors (auth/cooldown/quota) or when server requested wait > 5s!
         long_server_wait = last_err is not None and last_err.retry_after_seconds is not None and last_err.retry_after_seconds > 5.0
-        if last_err is None or not last_err.retryable or long_server_wait or attempt >= total_attempts:
+        if (last_err is None or not last_err.retryable or long_server_wait or attempt >= total_attempts
+                or (studio_global and last_err.error_category == "rate_limited")):
             assert last_err is not None
             raise last_err
         wait_s = min(5.0, float(last_err.retry_after_seconds or (float(retry_backoff_sec) * attempt)))

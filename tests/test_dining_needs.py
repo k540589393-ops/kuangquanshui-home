@@ -88,7 +88,7 @@ class MealRecovery(unittest.TestCase):
         scripts = root / "scripts" / "integrations"
         scripts.mkdir(parents=True)
         source = Path(__file__).resolve().parents[1] / "scripts" / "integrations"
-        for script in ("kitchen", "tableware", "pantry", "meal_receipt", "dining", "shared_prep", "cookbook"):
+        for script in ("kitchen", "kitchen_extras", "tableware", "pantry", "meal_receipt", "dining", "shared_prep", "cookbook"):
             shutil.copyfile(source / (script + ".gd"), scripts / (script + ".gd"))
         (root / "project.godot").write_text('config_version=5\n[application]\nconfig/name="TestDinner"\n')
         (root / "event.json").write_text(compact(dict(self.event, topic="PRIVATE", meal_satiety=40)))

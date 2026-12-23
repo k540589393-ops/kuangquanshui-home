@@ -153,6 +153,32 @@ var _need_last_tick := -1
 var _need_last_wall := 0.0
 var _rest_decision := ""
 var _rest_bed := ""
+var _scheduled_rest:=false
+var _sleep_check:=0.
+
+
+func _same_rest(id:String) -> bool:
+	var file:=FileAccess.open("res://data/.sleep_schedule.json",FileAccess.READ)
+	if not file or file.get_length()>262144 or id.is_empty(): return false
+	var schedule=JSON.parse_string(file.get_as_text())
+	return schedule is Dictionary and schedule.get("active")==true and schedule.get("set_by_decision_id")==id
+
+
+func _sync_rest(delta:float) -> void:
+	character.frozen_motion=is_paused
+	if is_paused or (not character.bed_motion.bound() and not character.quiet_rest): return
+	_sleep_check-=delta
+	if _sleep_check>0.: return
+	_sleep_check=2.
+	if _same_rest(active_decision_id):
+		_scheduled_rest=true
+	elif _scheduled_rest:
+		_scheduled_rest=false
+		character.quiet_rest=false
+		if character.bed_motion.contact: character.bed_motion.waking=true
+	elif Time.get_unix_time_from_system()>=_decision_lock_until and _active_event_id.is_empty():
+		character.quiet_rest=false
+		if character.bed_motion.contact: character.bed_motion.waking=true
 var _rest_position := Vector3.ZERO
 var _was_resting := false
 
@@ -168,11 +194,21 @@ func _observe_rest(decision: String, bed: String = "") -> void:
 	_rest_bed = bed
 	if character != null:
 		_rest_position = character.global_position
-	if not _rest_is_visible():
+	if not _rest_context_matches():
 		_rest_decision = ""
 
 
 func _rest_is_visible() -> bool:
+	# The sidebar can show an already restored posture without awarding time.
+	if character == null or is_paused or character._is_walking or character.greeting_active():
+		return false
+	if character.quiet_rest and character._current_pose in ["idle", "lounge_sit"]:
+		return not character._lip_sync_active
+	return (character._current_pose=="sleep" and character.bed_motion.bound()
+			and character.bed_motion.contact and not character.bed_motion.leaving and not character.bed_motion.waking)
+
+
+func _rest_context_matches() -> bool:
 	if (_rest_decision.is_empty() or active_decision_id != _rest_decision
 			or active_decision_source != "autonomous_studio" or not recording_allowed or is_paused
 			or character == null or room_builder == null or character._is_walking or _waiting_for_arrival
@@ -181,9 +217,10 @@ func _rest_is_visible() -> bool:
 	if _rest_bed.is_empty():
 		# A hold may have preserved an unfinished activity. Never count it as rest.
 		return (active_decision_status == "holding_current" and _active_event_id.is_empty()
-				and character._current_pose == "idle" and not character._lip_sync_active)
+				and character.quiet_rest and character._current_pose == "idle" and not character._lip_sync_active)
 	var here := Vector2i(floori(_rest_position.x), floori(_rest_position.z))
-	return (current_item_id == _rest_bed and character._current_pose == "sleep"
+	return (current_item_id == _rest_bed and character._current_pose == "sleep" and character.bed_motion.bound() and not character.bed_motion.waking
+			and not character.bed_motion.leaving and character.bed_motion.bed_id == _rest_bed
 			and active_decision_status in ["arrived", "completed"]
 			and room_builder.get_item_config(_rest_bed).get("type") == "bed"
 			and room_builder.get_item_interact_cell(_rest_bed) == here)
@@ -199,9 +236,12 @@ func _tick_need_clock(tick_usec: int, wall_sec: float) -> void:
 	if _observed_cell != cell:
 		_observed_cell = cell
 		_cell_visit += 1
-	var resting := _rest_is_visible()
-	if not resting:
+	# Keep provenance while settling, but credit only intervals whose two
+	# endpoints both have mattress contact. Leaving invalidates it immediately.
+	var matches := _rest_context_matches()
+	if not matches:
 		_rest_decision = ""
+	var resting := matches and (_rest_bed.is_empty() or character.bed_motion.contact)
 	# Use monotonic real time, independent of animation speed. Discard gaps
 	# across system sleep, stalled frames or a wall-clock adjustment.
 	if (_need_last_tick >= 0 and elapsed > 0 and elapsed <= 2000000
@@ -276,7 +316,11 @@ func _restore_active_decision() -> void:
 		if character != null:
 			character.set_silent_display(true)
 	var saved_lock := float(parsed.get("lock_until", 0.0))
-	if saved_lock > now_ts and not str(parsed.get("decision_id", "")).is_empty():
+	# Voluntary quiet can outlast priority. Restore the same provenance
+	# without extending the deadline or issuing an action.
+	_scheduled_rest=(parsed.get("source")=="autonomous_studio" and parsed.get("status") in ["holding_current","completed"]
+			and _same_rest(str(parsed.get("decision_id",""))))
+	if (saved_lock > now_ts or _scheduled_rest) and not str(parsed.get("decision_id", "")).is_empty():
 		active_decision_id = str(parsed.get("decision_id", ""))
 		active_decision_source = str(parsed.get("source", ""))
 		active_decision_status = str(parsed.get("status", "restored"))
@@ -305,6 +349,10 @@ func restore_after_layout_ready() -> void:
 	# Reconcile restored decision with actual built room layout, item existence, and character grid.
 	if _restore_status != "pending_layout_sync" or room_builder == null or character == null:
 		return
+	if _scheduled_rest and active_decision_status=="holding_current" and current_activity_name=="休息":
+		character.quiet_rest=true
+		_restore_status="restored_consistent"
+		return
 	var target_id := active_target_item_id if not active_target_item_id.is_empty() else current_item_id
 	if target_id.is_empty():
 		_restore_status = "restored_no_item"
@@ -321,6 +369,19 @@ func restore_after_layout_ready() -> void:
 	var cell := room_builder.get_item_interact_cell(target_id)
 	var look_pos := room_builder.get_item_world_center(target_id)
 	var kind := str(cfg.get("type", ""))
+	# A finished furniture operation has already cleared its gesture. Its
+	# priority deadline may still be active. Keep the saved grid and target.
+	# Holding rest after a completed interaction retains the old furniture
+	# id. It is not a request to replay its default pose on restart.
+	if active_decision_status in ["completed","holding_current"] and current_activity_name == "休息" and kind!="sunny_cat" and not Amenities.POSES.has(kind):
+		_restore_status = "restored_consistent"
+		return
+	if kind=="bed" and active_decision_status!="in_transit":
+		# Never turn a bedside control or a stale bed target into a new nap.
+		var here:=Vector2i(floori(character.global_position.x),floori(character.global_position.z))
+		if here!=cell or current_activity_name!=ACTIVITY_DEFS.bed.label or active_decision_status not in ["completed","arrived"]:
+			_restore_status="restored_no_item"
+			return
 	if kind == "sunny_cat" and active_decision_status in ["completed", "partial", "no_op", "holding_current", "silent"]:
 		# A saved priority deadline does not prove an ongoing visit. Keep the
 		# restored grid and decision. Do not walk back to a former target.
@@ -387,6 +448,9 @@ func restore_after_layout_ready() -> void:
 				# An arrival has no resumable contact or timer after restart.
 				character.set_interaction_context(room_builder,target_id,"watch_cat")
 				_cat_settle_left = 2.0
+			if kind=="bed":
+				character.set_interaction_context(room_builder,target_id,"sleep")
+				character.bed_motion.begin(character,room_builder,target_id,true)
 			character.set_activity_pose(str(def.get("pose", "idle")), str(def.get("bubble", current_activity_name)))
 		_restore_status = "restored_consistent"
 	_persist_active_decision()
@@ -407,6 +471,8 @@ func _end_cat_view() -> void:
 
 func cancel_experience(reason: String = "interrupted", keep_seat := false) -> void:
 	_cat_settle_left = 0.0
+	var transient:=character!=null and (not character.facility_op.is_empty() or not character.tool_step.is_empty()
+		or character._current_pose in ["diary_write","computer_type","computer_mouse","paint","read","diary_read","paint_inspect"])
 	if character != null:
 		character.clear_facility()
 	_interrupt_kitchen()
@@ -434,6 +500,8 @@ func cancel_experience(reason: String = "interrupted", keep_seat := false) -> vo
 				last_completed = entry
 	_pending_task["record"] = false
 	_close_fixture()
+	if transient and not character._is_walking:
+		character.set_activity_pose("idle","")
 
 
 func _can_reach_fixture(item_id: String, cell: Vector2i) -> bool:
@@ -476,6 +544,9 @@ func hold_decision(dec_id: String, dec_src: String, mode: String = "keep_current
 		active_decision_status = "holding_current"
 	_decision_lock_until = maxf(_decision_lock_until, now_ts + hold_sec)
 	_rest_decision = ""
+	if character!=null and mode=="rest" and _active_event_id.is_empty() and not character._is_walking:
+		character.quiet_rest=character._current_pose in ["idle","lounge_sit"]
+		_sleep_check=0.
 	if mode == "rest" and kitchen != null:
 		kitchen.ledger.depart("resident")
 		if kitchen.lounge != null:
@@ -527,6 +598,8 @@ func _log_decision_event(dec_id: String, src: String, status: String, item_id: S
 
 
 func _evaluate_current_contact(item_id: String, requested: String) -> Variant:
+	if requested=="sleep":
+		return character.bed_motion.contact and character.bed_motion.bed_id==item_id and character._current_pose=="sleep"
 	if not _kitchen_decision.is_empty() and room_builder.get_item_config(item_id).get("type") == "fridge":
 		var at := Vector2i(floori(character.global_position.x), floori(character.global_position.z))
 		return (requested == "inspect_low" and character._current_pose == requested
@@ -557,7 +630,7 @@ func _evaluate_current_contact(item_id: String, requested: String) -> Variant:
 
 
 func _finish_extra_motion() -> void:
-	if character!=null and character._kitchen_op in preload("res://scripts/integrations/kitchen_extras.gd").LABELS:
+	if character!=null and not character._kitchen_op.is_empty():
 		character.clear_facility()
 		character._kitchen_op=""
 		character.set_activity_pose("idle","")
@@ -593,7 +666,7 @@ func _finish_experience() -> void:
 	var req := _active_requested_action if not _active_requested_action.is_empty() else actual_pose
 	var contact_val: Variant = _evaluate_current_contact(current_item_id, req)
 	var contact_failed: bool = (req == "pet_cat" and (((contact_val is bool) and not bool(contact_val)) or actual_pose != "pet_cat"))
-	if not _fixture_in_use.is_empty():
+	if not _fixture_in_use.is_empty() or req=="sleep":
 		contact_failed = not (contact_val is bool and contact_val)
 	var final_status := "completed"
 	var fail_reason := ""
@@ -663,6 +736,7 @@ func _finish_experience() -> void:
 				_finish_extra_motion()
 				_kitchen_decision = ""
 				_experience.ended = proof.ended
+				if meal.has("trial_id"): _experience.trial_id=meal.trial_id
 				var order:Dictionary=_pending_task.get("interaction_extra",{}).get("cooking",{})
 				if order.get("op") in ["mark_recipe","take_loaf","halve_loaf","pour_water","carry_plate","park_bowl","lift_bowl","wash_bowl"]: _experience.facility_op=order.op
 				if order.get("op")=="arrange" and order.has("bowl"): _experience.facility_op="arrange_bowl"
@@ -716,7 +790,10 @@ func _finish_experience() -> void:
 				effect_str = "no_change"
 
 	# End the short keyboard/mouse gesture, retaining her seat and decision.
-	if not character.tool_step.is_empty():
+	if facility.is_empty() and actual_pose in ["read","diary_write","diary_read","paint","paint_inspect"]:
+		character.set_activity_pose("idle","")
+		current_activity_name="休息"
+	if not character.tool_step.is_empty() or (facility.is_empty() and actual_pose in ["computer_type","computer_mouse"]):
 		character.tool_step=""
 		character.set_activity_pose("computer_observe","")
 		current_activity_name="看屏幕"
@@ -860,6 +937,7 @@ func _load_real_active_canvas() -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	if character: _sync_rest(delta)
 	_tick_need_clock(Time.get_ticks_usec(), Time.get_unix_time_from_system())
 	if is_paused or room_builder == null or character == null:
 		return
@@ -1032,7 +1110,11 @@ func direct_to_item(item_id: String, by_visitor: bool = false, custom_thought: S
 	if fixture:
 		var cooking_pose: bool = (interaction_extra.get("cooking") is Dictionary
 				and KitchenSession.pose_for(item_type, interaction_extra.cooking) == interaction_mode)
-		if is_paused or (not cooking_pose and not interaction_mode.is_empty() and interaction_mode != Amenities.POSES[item_type]):
+		var bath:bool=(item_type=="washbasin" and interaction_mode=="inspect_low" and autonomous
+				and decision_source=="autonomous_studio" and kitchen!=null and kitchen.objects!=null
+				and interaction_extra.get("facility") is Dictionary
+				and not kitchen.objects.test_order(room_builder.active_room_id,item_id,interaction_extra.facility,decision_id,interaction_mode).is_empty())
+		if is_paused or (not bath and not cooking_pose and not interaction_mode.is_empty() and interaction_mode != Amenities.POSES[item_type]):
 			return false
 		if not _can_reach_fixture(item_id, room_builder.get_item_interact_cell(item_id)):
 			return false
@@ -1209,9 +1291,11 @@ func _on_character_arrived() -> void:
 				"stroke_count": (real_canvas.get("strokes", []) as Array).size(),
 			})
 
-	if not fixture or reached_target:
+	# The floor bath shares the approach cell, not the tap or hand-washing receipt.
+	var bath:bool=item_type=="washbasin" and _pending_task.get("interaction_extra",{}).has("facility")
+	if not bath and (not fixture or reached_target):
 		_set_item_active(current_item_id, true)
-	if fixture and reached_target:
+	if not bath and fixture and reached_target:
 		_fixture_in_use = current_item_id
 		if item_type=="shower" and kitchen!=null and kitchen.objects!=null:
 			_linen_token=kitchen.objects.prepared_kit()
@@ -1257,10 +1341,12 @@ func _on_character_arrived() -> void:
 	elif imode in ["pet_cat", "watch_cat", "paint_inspect", "computer_type", "computer_mouse", "computer_observe", "diary_read", "diary_write", "read", "window_gaze", "inspect_low", "sleep"]:
 		eff_pose = imode
 	var req_action := imode if not imode.is_empty() else eff_pose
-	if fixture and not reached_target:
+	if (fixture or eff_pose=="sleep") and not reached_target:
 		eff_pose = "idle"
 		current_activity_name = "未到达设施"
 		def["bubble"] = ""
+	_scheduled_rest=false
+	_sleep_check=0.
 	character.set_interaction_context(room_builder, current_item_id, imode, iextra)
 	character.set_activity_pose(eff_pose, str(def["bubble"]))
 

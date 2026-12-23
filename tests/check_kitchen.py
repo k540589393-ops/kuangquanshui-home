@@ -31,6 +31,7 @@ def check(root):
     home_rooms.export_home(source, data)
     (data / "brain_config.json").write_text('{"enabled":false}')
     (data / "integrations.json").write_text("{}")
+    (data/"needs_policy.json").write_text('{"enabled":true,"mode":"living"}')
     # Test only. Use a fixed roll in this private copy to exercise the meal path every run.
     script = root / "scripts/integrations/kitchen.gd"
     original = script.read_text()
@@ -76,7 +77,13 @@ def check(root):
 
     def http(method, path, body=None):
         assert room.BRIDGE_URL.startswith("http://127.0.0.1:") and not room.BRIDGE_URL.endswith(":17890")
-        return room._http_get(path) if method == "GET" else room._http_post(path, body)
+        result=room._http_get(path) if method == "GET" else room._http_post(path, body)
+        if method=="GET" and path=="/state":
+            # Headless intentionally disables natural life. Simulate only that
+            # UI flag in this client of the disposable loopback server.
+            assert result["home_live"] is False and data!=room.DATA_DIR
+            result=dict(result,home_live=True)
+        return result
 
     def current():
         live = http("GET", "/state")
@@ -89,6 +96,7 @@ def check(root):
         def synthetic(prompt, payload):
             assert "kitchen" in payload and "kitchen_feedback" in prompt
             assert "kitchen_key" not in json.dumps(payload)
+            assert len(payload["life_needs"]["levels"])==5
             return dict(plan)
         return autonomous_studio.step(data_dir=data, workspace_root=root / "workspace",
                 apply_to_room=True, trigger="scheduled_heartbeat", llm_callable=synthetic, http_callable=http)
@@ -103,6 +111,12 @@ def check(root):
             fact = http("GET", "/state")["last_execution_fact"]
             if fact.get("decision_id") == record["decision_id"] and fact.get("status") in ("partial", "completed"):
                 assert fact["status"] == "completed" and fact["contact"] and fact["reached_target"], fact
+                if op in ("cook","resume"):
+                    trials=json.loads((data/".kitchen/state.json").read_text())["trials"]
+                    entries=[json.loads(line) for p in (data/".home_life").glob("20*.jsonl")
+                             for line in p.read_text().splitlines()]
+                    matches=[e for e in entries if e.get("decision_id")==record["decision_id"]]
+                    assert len(matches)==1 and matches[0]["trial_id"]==trials[-1]["trial_id"]
                 return record
             time.sleep(0.1)
         raise AssertionError((item, op, fact))
@@ -144,6 +158,14 @@ def check(root):
         assert seated["plates"] == view["plates"] and not seated["feedback_candidates"]
         dish = view["plates"][0]["id"]
         record = use("dining_table", "eat", id=dish, halves=1)
+        path=data/".needs/living.json"
+        before=json.loads(path.read_text())
+        assert record["decision_id"] in before["pending"] and before["values"]["satiety"]<=85
+        assert choose(dict(action="keep_current"))["ok"]
+        after=json.loads(path.read_text())
+        assert 99 < after["values"]["satiety"] <= 100 and record["decision_id"] not in after["pending"]
+        assert "life_needs" not in http("GET", "/state")
+        print("LIVING_MEAL_OK")
         account = needs._blank(True)
         account.update(enabled=["satiety"], values={"satiety": 30})
         need_body.remember_use(account, record)

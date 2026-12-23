@@ -83,6 +83,19 @@ class ChatTest(unittest.TestCase):
         self.assertFalse(msg["read_by_ai"])
         self.assertNotIn("private", next((self.base / ".dialogue").iterdir()).read_text())
 
+    def test_chat_shares_cooldown_without_standby_or_read_receipt(self):
+        fault = chat.visitor_agency.LLMCallError("429", error_category="rate_limited", http_status=429)
+        with patch.object(chat,"DATA_DIR",self.base), patch.object(
+                chat.visitor_agency, "call_real_llm", side_effect=fault) as model:
+            for _ in range(2):
+                self.assertEqual(chat.process_owner_message("test", self.base)["error"], "cooling")
+            self.assertEqual(model.call_count, 1)
+            self.assertFalse(any(m["read_by_ai"] for m in chat.list_dialogue(data_dir=self.base)))
+            (self.base/".primary_wait.json").unlink()
+            (self.base/".studio_state.json").write_text('{"last_error_category":"rate_limited","consecutive_failures":8}')
+            self.assertEqual(chat.process_owner_message("test", self.base)["error"], "cooling")
+            self.assertEqual(model.call_count, 1)
+
     def test_withdrawn_primary_and_duplicate_text(self):
         def revoke(*args, **kwargs):
             self.config.unlink()

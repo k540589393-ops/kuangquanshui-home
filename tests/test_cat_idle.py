@@ -80,7 +80,7 @@ globalThis.fetch = async (url, init) => {
 export async function callWorkBuddy(payload, options) {
   const r = await options.fetch('https://www.workbuddy.ai/v2/chat/completions',
     { body: JSON.stringify({model:process.env.WORKBUDDY_MODEL}) })
-  return JSON.stringify({fixture:await r.text(),region:process.env.WORKBUDDY_REGION, choice:1, thought:"offline",decision:"none"})
+  return JSON.stringify({fixture:await r.text(),model:process.env.WORKBUDDY_MODEL,region:process.env.WORKBUDDY_REGION, choice:1, thought:"offline",decision:"none"})
 }
 export async function callModel({system,user}) {
   if (!process.env.LLM_BASE_URL) return JSON.stringify({fixture,choice:0,thought:"offline",decision:"none"})
@@ -91,19 +91,23 @@ export async function callModel({system,user}) {
   return (await result.json()).choices[0].message.content
 }
 """)
-            for use_global in (False, True):
+            for model in (None, "deepseek-v4.1-flash", "deepseek-v4.1-flash-sg"):
+                use_global = model is not None
+                opts = {"studio_model":model} if model and model.endswith("-sg") else {}
                 p = subprocess.run([shutil.which("node"), str(ROOT/"brain/llm_call.mjs")],
                     env={"HOME":tmp, "PATH":os.environ["PATH"]}, capture_output=True,
-                    input=json.dumps(dict(system="fixture",user={},studio_global=use_global)),
+                    input=json.dumps(dict(system="fixture",user={},studio_global=use_global,**opts)),
                     text=True, timeout=8)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 result = json.loads(p.stdout)["data"]
                 self.assertEqual(result["fixture"], "offline")
+                self.assertEqual(result.get("model"),model)
                 self.assertEqual(result.get("region"), "global" if use_global else None)
                 for task in ("choice","wish"):
                     args = [shutil.which("node"), str(ROOT/"brain/room_choice.mjs"), task]
                     if use_global:
                         args.append("--studio-global")
+                        if opts: args.append(model)
                     response = subprocess.run(args, env={"HOME":tmp,"PATH":os.environ["PATH"]},
                                               input="{}", text=True, capture_output=True, timeout=10)
                     self.assertEqual(response.returncode, 0, response.stderr)

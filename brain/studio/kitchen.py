@@ -36,6 +36,7 @@ lounge 是猫咪客厅实况，guest 是玩家，resident 是你。猫会自己�
 APPEARANCE_PROMPT = """
 appearance 是可选的外观册，保持原样也可以。仅在自己愿意时在决定旁附 appearance。外观用到家里会被看见，不需要移动或让别人确认。
 action=apply，changes 只写想换的项目。architecture 建筑和 furniture 家具需要在同一对象给 room_id（rooms 的键，* 为九间全选），person 人物、outfit 服装、light 光照全局有效。款号取 options 对应栏的键或 designs 同栏编号。
+pieces 是独立穿搭，changes 可只选 hair 发型、blouse 内搭、skirt 裙装、shoes 鞋子、anklet 踝带中的任意几项，base 恢复原款，沿用 options 的键。这五项仅供 apply。
 action=create 自制新款，给 slot、对应的基础款号 base、colors 三个 #RRGGBB 和 pattern。三色依次为建筑墙梁地、家具木布饰、人物发梢饰、衣装主副边、光照主补环境。纹样从 patterns 选，光照用 plain。默认只收藏，想直接使用才写 apply=true。新款编号下次可见。
 也能用自己写的程序配色。仅在 code_workspace 主动运行时，若让程序仅打印三个用空格分隔的 #RRGGBB，可在 create 里写 colors="stdout"。只取本次成功运行的三色，不会额外运行程序。
 """
@@ -81,7 +82,7 @@ def appearance_choice(auth, view, http, choice, outcome=None):
                 return
             colors = run["stdout"].split()
             choice = {**choice, "colors": colors}
-        if (not isinstance(slot, str) or slot not in options or slot in changes
+        if (not isinstance(slot, str) or slot in view.get("pieces", {}) or slot not in options or slot in changes
                 or not isinstance(choice.get("base"), str) or choice["base"] not in options[slot]
                 or not isinstance(choice.get("apply", False), bool)
                 or (choice.get("apply") and slot in local and not target)

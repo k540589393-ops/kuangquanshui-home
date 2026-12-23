@@ -204,8 +204,10 @@ static func _same_route(first:Array,second:Array) -> bool:
 
 static func _stamp(home,layout:Dictionary,c:Dictionary) -> String:
 	var world:Dictionary=home.data_bridge._read_json("res://data/world_index.json")
+	# Ignore transform round-off from a room transition, not a change of outfit or size.
+	var body_scale:Vector3=home.character.scale.snapped(Vector3.ONE*.00001)
 	return JSON.stringify([signature(layout),world.get("world_version"),world.get("connections"),
-		c.uid,c.id,c.at,int(c.epoch),c.trial.size.map(func(n): return int(n)),home.character._style_mode,home.character.scale,WIDTH,
+		c.uid,c.id,c.at,int(c.epoch),c.trial.size.map(func(n): return int(n)),home.character._style_mode,body_scale,WIDTH,
 		home.pathfinder.astar.cell_size,home.pathfinder.astar.diagonal_mode,"cell-center-no-corner-cut"]).sha256_text()
 
 static func _belief(home,layout:Dictionary,d:Dictionary,item:Dictionary,o:Dictionary) -> bool:
@@ -239,7 +241,9 @@ static func arrival(home,state:Dictionary,trace:Dictionary,proofs:Dictionary) ->
 	var pos:Vector3=a.global_position
 	var cell:=[floori(pos.x),floori(pos.z)]
 	var layout:Dictionary=home.room_builder.current_layout
-	if life.active_decision_source!="autonomous_studio" or not life._pending_task.get("record",false) or life.is_paused or a._private_use:
+	if (life.active_decision_source!="autonomous_studio" or not life._pending_task.get("record",false)
+			or not life.recording_allowed or life.is_paused or a._private_use
+			or not Vector2(pos.x,pos.z).is_equal_approx(Vector2(cell[0]+.5,cell[1]+.5))):
 		trace.clear()
 		return
 	var nav:=nav_for(layout)

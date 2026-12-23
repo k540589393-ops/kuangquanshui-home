@@ -8,7 +8,7 @@ const system = wishing ? '你是矿泉水。你在家里真实发生的活动次
 const view = '你知道自己住在这间有画架、电脑和小猫的体素小屋。view.near是你刚才所在位置，viewer_side和viewer_elevation是屏幕外的室友透过房间镜头看进来的方位和俯角。你只能看到镜头方位，不能推断对方的真实行为或长相。偶尔可以跟屏幕外的室友打招呼。'
 const payload = {system:system+view,user}
 const text = process.argv[3] === '--studio-global'
-  ? await (await import('./workbuddy_global.mjs')).throughGlobal(engine, payload)
+  ? await (await import('./workbuddy_global.mjs')).throughGlobal(engine, payload, process.argv[4])
   : await engine.callModel(payload)
 const obj = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/```$/,''))
 const out = wishing ? {

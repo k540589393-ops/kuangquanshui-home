@@ -400,6 +400,16 @@ func _verified_extra() -> bool:
 	return readback is Dictionary and Extras.confirm(readback,_state)
 
 
+func public_recipes() -> Array:
+	if _awaiting_receipt or not available() or not _safe_path(false) or not FileAccess.file_exists(_path) or FileAccess.get_sha256(_path)!=_digest:
+		return []
+	return Cookbook.shared(_state)
+
+
+func together() -> bool:
+	return available() and Dining._shared(_state.dining)
+
+
 func snapshot() -> Dictionary:
 	var result := {"available": false, "stock": {}, "level": 1, "xp": 0, "next_xp": LEVELS[1],
 		"prep": {}, "pot": {}, "plates": [], "stored": [], "recipes": [], "suggestion": {}, "last": {}, "eating": {}}
@@ -793,6 +803,7 @@ func finish(decision_id: String, evidence: Dictionary = {}) -> Dictionary:
 			next.stored.erase(order.plate)
 		"cook", "resume":
 			_serve_cooked(next)
+			result.trial_id=next.trials.back().trial_id
 		"discard":
 			next.pot = {}
 		"store", "serve":

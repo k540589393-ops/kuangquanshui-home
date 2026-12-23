@@ -106,7 +106,10 @@ def _travel(data_dir, ctx, rid, cell, sync, verify):
     index = base / "world_index.json"
     world = json.loads(index.read_text(encoding="utf-8"))
     start = ctx.observed_room
-    if start == rid:
+    # Same-room walks require a specific accepted offer or the desktop mat.
+    spot = (getattr(ctx, "spot", None) or {}).get("view", {})
+    accepted = spot.get("room") == rid and spot.get("cell") == cell and cell is not None
+    if start == rid and not accepted and not (getattr(ctx, "desktop_entry", None) and cell is not None and rid == "gallery"):
         return _fail("already_in_room")
     if (not ctx.decision_id or ctx.autonomy_paused or not _grid(ctx.observed_grid)
             or world["active_room_id"] != start or world["character_pose"]["room_id"] != start):
@@ -158,9 +161,11 @@ def _travel(data_dir, ctx, rid, cell, sync, verify):
             return _fail("world_changed")
         if edge is None:
             # Explicit destination reached by walking, never by relocating on sync.
-            if world["character_pose"]["grid"] != cell:
+            moved = world["character_pose"]["grid"] != cell
+            if moved:
                 world["character_pose"]["grid"] = cell
                 graph.save_world_index(base, world)
+            if moved or start == rid:
                 receipt = sync(ctx)
                 valid, error = verify(base, receipt, expected_character_grid=cell)
                 if not valid or receipt.get("skipped"):

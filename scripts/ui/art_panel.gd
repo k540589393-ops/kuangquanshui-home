@@ -8,6 +8,13 @@ const INK := Color("#183e4c")
 const TEAL := Color("#16685f")
 var capture_blocked := false
 var _studio
+var share := preload("res://scripts/ui/work_invitation_panel.gd").new()
+var _snapshot := {}
+var _words: Label
+var _later: Button
+var _decline: Button
+var _supply: Button
+var _changed := false
 var _card := PanelContainer.new()
 var _picker := FileDialog.new()
 var _topic := LineEdit.new()
@@ -119,6 +126,13 @@ func _ready() -> void:
 	_button(header,"照片廊",func(): gallery_requested.emit())
 	_button(header,"看画架",func(): view_requested.emit())
 	_button(header,"收起",dismiss)
+	var requests := _row(col)
+	_words = _label(requests,"",17,TEAL)
+	_words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_words.custom_minimum_size.y = 66
+	_later = _button(requests,"稍后",_answer.bind("later"))
+	_decline = _button(requests,"婉拒",_answer.bind("declined"))
+	_supply = _button(requests,"确认提供此图",_answer.bind("provided"),true)
 	var pair := _row(col)
 	pair.size_flags_vertical = SIZE_EXPAND_FILL
 	var left := _column(pair,Color("#ecf5f0"))
@@ -170,6 +184,7 @@ func _ready() -> void:
 	_picker.filters = PackedStringArray(["*.png,*.jpg,*.jpeg,*.webp ; PNG、JPEG、WebP"])
 	add_child(_picker)
 	_picker.file_selected.connect(import_reference)
+	share.setup(self)
 	resized.connect(_place)
 	_card.minimum_size_changed.connect(_place)
 
@@ -177,10 +192,11 @@ func _ready() -> void:
 func _place() -> void:
 	if not visible:
 		return
-	var unit := clampf(minf((size.x-24)/840.0,(size.y-104)/560.0),0.2,maxf(1.0,size.y/980))
-	_card.size = Vector2(840,560)
-	_card.scale = Vector2.ONE*unit
-	_card.position = ((size-_card.size*unit)*0.5).round()
+	var unit := clampf(minf((size.x-24)/840.0,(size.y-104)/650.0),0.2,maxf(1.0,size.y/980))
+	var panel: PanelContainer = share if share.visible else _card
+	panel.size = Vector2(840,650)
+	panel.scale = Vector2.ONE*unit
+	panel.position = ((size-panel.size*unit)*0.5).round()
 
 
 func _browse() -> void:
@@ -189,8 +205,10 @@ func _browse() -> void:
 
 
 func import_reference(path: String) -> void:
-	if not visible or _studio == null or not _studio.available():
+	if not visible or _studio == null or not _studio.available() or _changed or _studio.request_view()!=_snapshot:
 		return
+	if _supply.visible:
+		_set_grid([])
 	_hint.text = "请选择 12 MB 以内的 PNG、JPEG 或 WebP"
 	var image:=load_picture(path)
 	if image!=null:
@@ -229,7 +247,7 @@ static func load_picture(path:String) -> Image:
 func _set_grid(grid: Array) -> void:
 	_grid = grid
 	_sample.texture = Studio.Surface.texture(grid)
-	_hint.text = "选好后点下方按钮保存"
+	_hint.text = "选好后点上方「确认提供此图」" if _supply.visible else "选好后点下方按钮保存"
 
 
 func _enlarge() -> void:
@@ -238,11 +256,46 @@ func _enlarge() -> void:
 		_large.show()
 
 
+func _refresh_request() -> void:
+	_snapshot = _studio.request_view()
+	_changed = false
+	var state: String = _snapshot.get("state","empty")
+	var waiting: bool = state in Studio.WAITING
+	var card: Dictionary = _studio.guest()
+	var occupied := not card.is_empty()
+	_later.visible = state=="pending"
+	_decline.visible = waiting
+	_supply.visible = waiting and not occupied
+	_post.visible = not waiting
+	_post.disabled = waiting or card.has("request_id")
+	_words.text = {"removed":"你已收回参考图","declined":"你已婉拒这次请求","provided":"参考图已放好，由她自己决定是否使用",
+			"withdrawn":"她已撤回请求","closed":"她已结束请求"}.get(state,"她的请求   ·   暂无")
+	if waiting:
+		_words.text = ("稍后回应" if state=="later" else "她的请求") + "   ·   " + _snapshot.text
+		_hint.text = "画架已有灵感，请先撤回原卡再回应" if occupied else "选好参考图后点上方「确认提供此图」"
+
+
+func _answer(choice: String) -> void:
+	if not visible or _studio==null or _changed:
+		return
+	if choice=="provided" and _grid.is_empty():
+		_hint.text = "请先在下方选择参考图"
+		return
+	if not _studio.answer(_snapshot,choice,_topic.text,_grid):
+		_hint.text = "未提交，请重新打开画室核对状态"
+		return
+	_refresh_request()
+	if choice=="provided":
+		_post.text = "已关联请求"
+	_hint.text = "已保存，不会打断她"
+
+
 func _pin() -> void:
-	if visible and _studio != null:
+	if visible and _studio != null and not _changed and not _post.disabled and _studio.request_view()==_snapshot:
 		if _studio.save_card(_topic.text,_grid):
 			_hint.text = "已放好，没有叫她过来"
 			_post.text = "替换灵感"
+			_refresh_request()
 		else:
 			_hint.text = "未保存，请检查题材或参考图"
 
@@ -253,6 +306,7 @@ func _withdraw() -> void:
 		_set_grid([])
 		_post.text = "放到画架"
 		_hint.text = "已撤回，画作不受影响"
+		_refresh_request()
 
 
 func _turn(offset: int) -> void:
@@ -287,8 +341,15 @@ func _play() -> void:
 
 
 func _process(delta: float) -> void:
-	if not visible:
+	if not visible or share.visible:
 		return
+	if not _changed and _studio.request_view()!=_snapshot:
+		_changed = true
+		_words.text = "请求已变化，请重新打开画室核对"
+		_later.hide()
+		_decline.hide()
+		_supply.hide()
+		_post.disabled = true
 	if _large.visible:
 		_detail.texture = _picture.texture
 	if _cursor < 0:
@@ -341,13 +402,23 @@ func refresh_sheets() -> void:
 	_turn(0)
 
 
+func present_share() -> void:
+	_card.hide()
+	capture_blocked = true
+	show()
+	_place()
+
+
 func present(studio) -> void:
+	_card.show()
 	_studio = studio
+	_studio.dismiss_notice()
 	var card: Dictionary = studio.guest()
 	_topic.text = card.get("topic","")
 	_set_grid(card.get("grid",[]))
 	_post.text = "放到画架" if card.is_empty() else "替换灵感"
 	_hint.text = "可选题材或图片" if card.is_empty() else "画架旁已有一张灵感卡"
+	_refresh_request()
 	_paintings = studio.paintings()
 	_index = 0
 	_turn(0)
@@ -362,6 +433,7 @@ func present(studio) -> void:
 func dismiss() -> void:
 	if not visible:
 		return
+	share.reset()
 	_picker.hide()
 	_topic.clear()
 	_topic.release_focus()
@@ -375,6 +447,8 @@ func dismiss() -> void:
 	_stats.text = ""
 	_cursor = -1
 	_studio = null
+	_words.text = ""
+	_snapshot = {}
 	hide()
 	if not RenderingServer.frame_post_draw.is_connected(_after_draw):
 		RenderingServer.frame_post_draw.connect(_after_draw,CONNECT_ONE_SHOT)

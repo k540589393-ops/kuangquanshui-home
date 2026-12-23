@@ -15,8 +15,8 @@ var _box := StyleBoxFlat.new()
 var _font := SystemFont.new()
 var _bold := SystemFont.new()
 var _poll := 0.0
-var _veil_stamp := -1
-var _feed_stamp := -1
+var _write_failed:=false
+var _disk_closed:=false
 
 
 func setup(audience_panel) -> void:
@@ -34,108 +34,109 @@ func setup(audience_panel) -> void:
 	_sync_from_disk()
 
 
+# Both JSON snapshots are small. Recheck their content even if the filesystem
+# timestamp has not advanced since the last toggle.
+static func _snapshot(path:String) -> Dictionary:
+	var root:=DirAccess.open("res://")
+	if root==null or root.is_link("data"): return {"privacy_veil":true}
+	if not FileAccess.file_exists(path): return {}
+	if root.change_dir("data")!=OK or root.is_link(path.get_file()): return {"privacy_veil":true}
+	var stream:=FileAccess.open(path,FileAccess.READ)
+	var parser:=JSON.new()
+	if (stream==null or stream.get_length()>262144 or parser.parse(stream.get_as_text())!=OK
+			or not parser.data is Dictionary):
+		return {"privacy_veil":true}
+	var data:Dictionary=parser.data
+	if path==VEIL_FILE and not data.has("privacy_veil"): return {"privacy_veil":true}
+	if data.has("privacy_veil") and not data.privacy_veil is bool: return {"privacy_veil":true}
+	for key in ["veil_epoch","event_seq"]:
+		var value=data.get(key,0)
+		if typeof(value) not in [TYPE_INT,TYPE_FLOAT] or value<0 or value>9007199254740990 or value!=floor(value):
+			return {"privacy_veil":true}
+	return data
+
+
+static func read_feed() -> Dictionary:
+	var gate:=_snapshot(VEIL_FILE)
+	if gate.get("privacy_veil",false): return {"privacy_veil":true}
+	var feed:=_snapshot(LIVE_FEED)
+	if not feed.is_empty() and int(feed.get("veil_epoch",0))<int(gate.get("veil_epoch",0)):
+		return {"privacy_veil":true}
+	return feed
+
+
 func _read_veil_flag_fail_closed() -> bool:
-	if FileAccess.file_exists(VEIL_FILE):
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(VEIL_FILE))
-		if not (parsed is Dictionary) or not parsed.has("privacy_veil") or typeof(parsed.get("privacy_veil")) != TYPE_BOOL:
-			return true # Missing/non-bool/corrupted -> fail closed!
-		if parsed.get("privacy_veil") == true:
-			return true
-	if FileAccess.file_exists(LIVE_FEED):
-		var fp = JSON.parse_string(FileAccess.get_file_as_string(LIVE_FEED))
-		if not (fp is Dictionary):
-			return true # Corrupted JSON -> fail closed!
-		if fp.has("privacy_veil") and typeof(fp.get("privacy_veil")) != TYPE_BOOL:
-			return true # Non-bool string "true"/"false" -> fail closed!
-		if fp.get("privacy_veil") == true:
-			return true
-	return false
+	return read_feed().get("privacy_veil",false)
 
 
-func _atomic_write_json(res_path: String, data: Dictionary) -> void:
+func _atomic_write_json(res_path: String, data: Dictionary) -> bool:
 	var abs_path := ProjectSettings.globalize_path(res_path)
 	var tmp_path := abs_path + ".tmp." + str(OS.get_process_id())
 	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(data, "  "))
-		f.close()
-		DirAccess.rename_absolute(tmp_path, abs_path)
+	if f == null: return false
+	f.store_string(JSON.stringify(data, "  "))
+	f.flush()
+	var ok:=f.get_error()==OK
+	f.close()
+	if ok and DirAccess.rename_absolute(tmp_path,abs_path)==OK: return true
+	DirAccess.remove_absolute(tmp_path)
+	return false
 
 
-func _persist_veil_state(flag: bool) -> void:
-	var now_str := Time.get_datetime_string_from_system(false, false)
-	var prev_epoch := 0
-	if FileAccess.file_exists(VEIL_FILE):
-		var vp = JSON.parse_string(FileAccess.get_file_as_string(VEIL_FILE))
-		if vp is Dictionary:
-			prev_epoch = maxi(prev_epoch, int(vp.get("veil_epoch", 0)))
-	var feed: Dictionary = {}
-	if FileAccess.file_exists(LIVE_FEED):
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(LIVE_FEED))
-		if parsed is Dictionary:
-			feed = parsed
-			prev_epoch = maxi(prev_epoch, int(feed.get("veil_epoch", 0)))
-	var new_epoch := prev_epoch + 1
-	_atomic_write_json(VEIL_FILE, {"privacy_veil": flag, "veil_epoch": new_epoch, "updated_at": now_str})
-	# Increment veil_epoch & wipe active_run_id/last_receipt/execution_status/cards so in-flight & old tasks NEVER replay!
-	feed["schema_version"] = 4
-	feed["event_seq"] = int(feed.get("event_seq", 0)) + 1
-	feed["veil_epoch"] = new_epoch
-	feed["privacy_veil"] = flag
-	feed["updated_at"] = now_str
-	feed["expires_at"] = ""
-	feed["phase"] = "veiled" if flag else "idle"
-	feed["active_run_id"] = ""
-	feed["tool_run_id"] = ""
-	feed["execution_status"] = ""
-	feed["status_label"] = ""
-	feed["last_receipt"] = ""
-	feed["version_tag"] = ""
-	feed["process_card"] = {}
-	feed["preview_card"] = {}
-	feed["project_card"] = {}
-	feed["public_quote"] = ""
-	_atomic_write_json(LIVE_FEED, feed)
-	_veil_stamp = FileAccess.get_modified_time(VEIL_FILE) if FileAccess.file_exists(VEIL_FILE) else 0
-	_feed_stamp = FileAccess.get_modified_time(LIVE_FEED) if FileAccess.file_exists(LIVE_FEED) else 0
+func _persist_veil_state(flag: bool) -> bool:
+	var root:=DirAccess.open("res://")
+	if root==null or root.is_link("data") or root.change_dir("data")!=OK: return false
+	if root.is_link(VEIL_FILE.get_file()) or root.is_link(LIVE_FEED.get_file()): return false
+	var now_str:=Time.get_datetime_string_from_system(false,false)
+	var prev:=_snapshot(LIVE_FEED)
+	var gate:=_snapshot(VEIL_FILE)
+	var epoch:=1+maxi(int(prev.get("veil_epoch",0)),int(gate.get("veil_epoch",0)))
+	# Replace the entire card instead of carrying arbitrary fields across
+	# a privacy boundary. Keep the gate closed until the blank feed exists.
+	var header:={"privacy_veil":flag,"veil_epoch":epoch,"updated_at":now_str}
+	var feed:=header.duplicate()
+	feed.merge({"schema_version":5,"event_seq":int(prev.get("event_seq",0))+1,
+		"phase":"veiled" if flag else "idle","danmaku_slot_reserved":true})
+	for key in ["expires_at","mind_expires_at","tool_expires_at","action","active_run_id",
+			"tool_run_id","decision_id","tool_decision_id","mind_decision_id","execution_status",
+			"status_label","last_receipt","version_tag","public_quote"]:
+		feed[key]=""
+	for key in ["process_card","preview_card","project_card","mind_card"]:
+		feed[key]={}
+	if flag:
+		var closed:=_atomic_write_json(VEIL_FILE,header)
+		return _atomic_write_json(LIVE_FEED,feed) and closed
+	return _atomic_write_json(LIVE_FEED,feed) and _atomic_write_json(VEIL_FILE,header)
 
 
 func set_active(flag: bool, persist: bool = true) -> void:
-	active = flag
-	visible = active
-	if _audience_panel != null:
-		_audience_panel.sync_veil_from_overlay(active)
 	if persist:
-		_persist_veil_state(active)
+		_write_failed=not _persist_veil_state(flag)
+		_disk_closed=flag or _write_failed
+	active=flag or _write_failed
+	visible=active
+	if _audience_panel!=null: _audience_panel.sync_veil_from_overlay(active)
 	queue_redraw()
 
 
 func _sync_from_disk() -> void:
-	_veil_stamp = FileAccess.get_modified_time(VEIL_FILE) if FileAccess.file_exists(VEIL_FILE) else 0
-	_feed_stamp = FileAccess.get_modified_time(LIVE_FEED) if FileAccess.file_exists(LIVE_FEED) else 0
-	var disk_flag := _read_veil_flag_fail_closed()
-	if disk_flag != active:
-		set_active(disk_flag, false)
+	var closed:=_write_failed or _read_veil_flag_fail_closed()
+	if closed!=_disk_closed or (closed and not active):
+		_disk_closed=closed
+		set_active(closed,false)
 	else:
-		visible = active
-		if _audience_panel != null:
+		visible=active
+		if _audience_panel!=null and _audience_panel.privacy_veil!=active:
 			_audience_panel.sync_veil_from_overlay(active)
 
 
 func _process(delta: float) -> void:
-	size = get_viewport_rect().size
-	position = Vector2.ZERO
-	_poll -= delta
-	if _poll > 0.0:
-		return
-	_poll = 0.5
-	var vs := FileAccess.get_modified_time(VEIL_FILE) if FileAccess.file_exists(VEIL_FILE) else 0
-	var fs := FileAccess.get_modified_time(LIVE_FEED) if FileAccess.file_exists(LIVE_FEED) else 0
-	if vs != _veil_stamp or fs != _feed_stamp:
-		_sync_from_disk()
-	if active:
-		visible = true
-		queue_redraw()
+	size=get_viewport_rect().size
+	position=Vector2.ZERO
+	_poll-=delta
+	if _poll>0.: return
+	_poll=.5
+	_sync_from_disk()
 
 
 func _draw() -> void:

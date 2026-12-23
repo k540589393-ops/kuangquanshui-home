@@ -101,6 +101,32 @@ func check():
     f.store_line("invalid")
     f.close()
     assert(r.refresh() and r.rows.size()==2)
+    side.show()
+    side._count=1
+    side._page=1
+    side._folded=true
+    var event={"ended":"2026-12-21T17:31:00","actual":"read","room_id":"main_room",
+        "source":"autonomous_studio","status":"completed","reached_target":true}
+    var log="res://data/.home_life/2026-12-22.jsonl"
+    f=FileAccess.open(log,FileAccess.WRITE)
+    f.store_line("水".repeat(100000))
+    f.store_line(JSON.stringify(event))
+    f.close()
+    side._process(2.)
+    assert(r.rows.size()==2)
+    side._folded=false
+    side._process(2.)
+    assert(side._page==2 and r.rows[2].text=="喝了茶")
+    event.ended="2026-12-21T17:32:00"
+    f=FileAccess.open(log,FileAccess.WRITE)
+    f.store_line("水".repeat(100000))
+    f.store_line(JSON.stringify(event))
+    f.close()
+    side._process(2.)
+    assert(side._page==2 and r.rows[0].stamp==event.ended)
+    DirAccess.remove_absolute(ProjectSettings.globalize_path(log))
+    side._process(2.)
+    assert(side._page==1 and r.rows.size()==2)
     print("HISTORY_OK")
     quit()
 """

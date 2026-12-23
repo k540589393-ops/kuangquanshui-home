@@ -32,6 +32,9 @@ const GUEST := {"take":"你接过了餐盘","pack":"你打包了余餐","unpack"
 
 static func activity(actor, life, kind: String) -> Array:
 	var pose: String = actor._current_pose
+	if actor._private_use or actor.frozen_motion: return []
+	if pose=="sleep" and (actor.bed_motion.bound() or actor.bed_motion.invalid):
+		return actor.bed_motion.caption()
 	if actor._is_walking or pose == "walk":
 		return []
 	# A restored or finished activity can retain the last pose for a long time.
@@ -53,7 +56,13 @@ static func activity(actor, life, kind: String) -> Array:
 		var icon := "sofa" if op=="sit" else ("code" if op in ["preview","publish","review","retire","file","unlink_source"] else "box")
 		var library=preload("res://scripts/integrations/living_objects.gd")
 		if library.pose(op) in ["read","diary_read","diary_write"]: icon="book"
+		if op in library.Pieces.LABELS: icon="lamp" if op.begins_with("pendant_") else "wash"
+		if op in ["wear_look","keep_look","drop_look"]: icon="box"
 		if op in library.Controls.LABELS: icon="lamp" if op.begins_with("switch_") else "box"
+		if op in library.Market.Gifts.LABELS or op in library.Market.LABELS: icon="box"
+		if op in library.Visitors.LABELS: icon="box" if op=="take_parcel" else "invite"
+		if op in library.Friend.LABELS: icon="paint"
+		if op in library.Dripper.LABELS: icon="wash"
 		if op in library.Garden.LABELS: icon="paint" if op!="water_plant" else "wash"
 		if op in library.SmallTools.LABELS:
 			icon="wash" if op in ["swap_cups","rinse_tip","fresh_rinse"] else "paint"
@@ -66,10 +75,18 @@ static func activity(actor, life, kind: String) -> Array:
 		if op in library.ExhibitRoom.LABELS: icon="sofa" if op in ["turn_stool","sit_stool"] else "paint"
 		if op in library.Folio.LABELS or (op in library.StudyAids.LABELS and op not in library.StudyAids.SHELF): icon="code"
 		if library.pose(op)=="paint_inspect": icon="paint"
+		if op=="watch_bird": icon="sofa"
+		var elapsed:float=actor._anim_time-actor._counter_started
+		if actor.facility_contact and elapsed>3.84 and op in ["jot","append_page","day_letter","begin_page","shop_note","shop_cross"]:
+			return [icon,"收笔"]
+		if actor.facility_contact and elapsed>3.84 and op in ["clip_page","turn_page","shelve","resume_book","seat_read","read_page"]:
+			return [icon,"收起书页"]
 		return [icon,library.label(op)]
 	if live and life._active_requested_action == "check_mail" and pose == "read":
 		return ["invite","在玄关翻看信箱"]
 	if live and not life._kitchen_decision.is_empty():
+		if actor._kitchen_op=="resume" and actor._anim_time-actor._counter_started<1.1:
+			return ["cook","查看锅里的菜"]
 		if actor._kitchen_op in ["cook","resume"] and pose == "cook":
 			return ["cook", {"炒":"翻炒中","煎":"煎制中","煮":"煮食中","拌":"凉拌中"}.get(actor._cooking_method,"做饭中")]
 		if KITCHEN.has(actor._kitchen_op):

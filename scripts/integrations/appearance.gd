@@ -16,6 +16,13 @@ const CATALOG := {
 	"outfit":{"apron":"蓝鲸围裙", "toggle":"木扣外套", "moonlace":"海盐围裙", "cape":"月牙披肩"},
 	"light":{"sea":"海盐白昼", "dawn":"玫瑰晨曦", "sunset":"琥珀落日", "moon":"蓝调月光"}
 }
+const PIECES := {
+	"hair":{"base":"跟随人物","bob156":"齐刘海内收短发"},
+	"blouse":{"base":"原款内搭","puff155":"奶白泡袖衫"},
+	"skirt":{"base":"原款裙装","wrap155":"浅紫斜裹裙"},
+	"shoes":{"base":"原款鞋子","navy":"藏蓝平底鞋"},
+	"anklet":{"base":"不戴踝带","foam154":"海沫方扣踝带"}}
+const DEFAULTS := {"hair":"base","blouse":"base","skirt":"base","shoes":"base","anklet":"base"}
 const LOCAL := ["architecture", "furniture"]
 const GLOBAL := ["person", "outfit", "light"]
 const PATTERNS := ["plain","stripe","wave","star"]
@@ -33,6 +40,8 @@ func setup(path := PATH) -> void:
 		loaded = {"version":1,"rev":0,"designs":{},"rooms":{},"person":"sea","outfit":"apron","light":"sea"}
 		for rid in ROOMS:
 			loaded.rooms[rid] = {"architecture":"sea","furniture":"sea"}
+	if not loaded.has("pieces") and loaded.get("version")==1:
+		loaded.pieces=DEFAULTS.duplicate()
 	if _valid(loaded):
 		loaded.version = 1
 		loaded.rev = int(loaded.rev)
@@ -66,7 +75,10 @@ static func _known(state: Dictionary, slot: String, id: Variant) -> bool:
 
 
 static func _valid(state: Dictionary) -> bool:
-	if state.size() != 7 or state.get("version") != 1 or typeof(state.get("rev")) not in [TYPE_FLOAT,TYPE_INT]:
+	if not state.get("pieces") is Dictionary or state.pieces.size()!=PIECES.size(): return false
+	for part in PIECES:
+		if not PIECES[part].has(state.pieces.get(part)): return false
+	if state.size() != 8 or state.get("version") != 1 or typeof(state.get("rev")) not in [TYPE_FLOAT,TYPE_INT]:
 		return false
 	if state.rev < 0 or state.rev != int(state.rev) or not state.get("designs") is Dictionary or not state.get("rooms") is Dictionary:
 		return false
@@ -119,7 +131,8 @@ func context() -> Dictionary:
 	# Only return finite swatches and identifiers, never arbitrary player text.
 	var view := snapshot()
 	view.available = true
-	view.options = CATALOG
+	view.options = CATALOG.duplicate()
+	view.options.merge(PIECES)
 	view.patterns = PATTERNS
 	view.remaining = LIMIT
 	for id in view.designs:
@@ -175,6 +188,10 @@ func submit(author: String, order: Dictionary, preview := false) -> Dictionary:
 		if not key in keys:
 			return {"ok":false,"error":"invalid_field"}
 	for slot in changes:
+		if PIECES.has(slot):
+			if not PIECES[slot].has(changes[slot]): return {"ok":false,"error":"invalid_selection"}
+			next.pieces[slot]=changes[slot]
+			continue
 		if not slot is String or not CATALOG.has(slot) or not _known(next,slot,changes[slot]):
 			return {"ok":false,"error":"invalid_selection"}
 		if slot in LOCAL:

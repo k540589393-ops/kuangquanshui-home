@@ -193,8 +193,9 @@ func save_today_snapshot(layout: Dictionary) -> String:
 func refresh_integrations() -> void:
 	# 1. Mac local folders
 	var mac_cfg: Dictionary = integrations_config.get("mac", {})
-	var art_dir := _expand_home(str(mac_cfg.get("art_dir", "~/Documents/Kuangquanshui/Art")))
-	var read_dir := _expand_home(str(mac_cfg.get("reading_dir", "~/Documents/Kuangquanshui/Reading")))
+	var resident := preload("res://scripts/integrations/workspace_location.gd").root(OS.get_environment("HOME"))
+	var art_dir := _expand_home(str(mac_cfg.get("art_dir", resident.path_join("Art"))))
+	var read_dir := _expand_home(str(mac_cfg.get("reading_dir", resident.path_join("Reading"))))
 	var art_count := _count_files(art_dir)
 	var read_count := _count_files(read_dir)
 	status_summary["mac"] = {

@@ -11,13 +11,14 @@ const JADE := Color("#398479")
 const BLUE := Color("#416998")
 
 
-static func entry(v, s: int, c: float) -> void:
+static func entry(v, s: int, c: float, leaf = null) -> void:
+	if leaf==null: leaf=v
 	# Paneled door, raised jambs and warm brass hardware. Local +Z faces in.
 	v.face(c-.77,0,.105,c+.77,2.39,.17,s,DARK)
-	v.face(c-.61,.02,.17,c+.61,2.23,.194,s,SEA.darkened(.24))
+	leaf.face(c-.61,.02,.17,c+.61,2.23,.194,s,SEA.darkened(.24))
 	for i in 8:
 		var x := c-.60+i*.15
-		v.face(x,.05,.194,x+.145,2.22,.203,s,SEA.lightened(.017*(i%3)))
+		leaf.face(x,.05,.194,x+.145,2.22,.203,s,SEA.lightened(.017*(i%3)))
 	for sign_x: int in [-1,1]:
 		var x := c+.684*sign_x
 		v.face(x-.074,0,.17,x+.074,2.34,.255,s,OAK)
@@ -26,9 +27,9 @@ static func entry(v, s: int, c: float) -> void:
 			v.face(x-.09,h,.18,x+.09,h+.165,.282,s,DARK)
 			v.face(x-.094,h+.156,.18,x+.094,h+.186,.295,s,HONEY)
 		x = c+.246*sign_x
-		v.face(x-.205,.17,.203,x+.205,.780,.224,s,SEA.darkened(.28))
-		v.face(x-.18,.198,.224,x+.18,.756,.236,s,JADE)
-		v.face(x-.16,.225,.236,x+.16,.730,.242,s,SEA)
+		leaf.face(x-.205,.17,.203,x+.205,.780,.224,s,SEA.darkened(.28))
+		leaf.face(x-.18,.198,.224,x+.18,.756,.236,s,JADE)
+		leaf.face(x-.16,.225,.236,x+.16,.730,.242,s,SEA)
 	v.face(c-.80,2.27,.18,c+.80,2.41,.29,s,OAK)
 	v.face(c-.84,2.40,.12,c+.84,2.46,.32,s,HONEY)
 	v.face(c-.61,.006,.17,c+.61,.052,.31,s,BRASS)
@@ -36,29 +37,29 @@ static func entry(v, s: int, c: float) -> void:
 	for i in 21:
 		var x := c-.42+i*.04
 		var h := 1.88+.21*sqrt(maxf(0,1.0-pow((i-10)/10.,2)))
-		v.face(x,1.26,.203,x+.04,h,.228,s,DARK)
+		leaf.face(x,1.26,.203,x+.04,h,.228,s,DARK)
 		if i in [0,20]: continue
-		v.face(x,1.30,.228,x+.04,h-.045,.235,s,Color("#9AD5CC") if i%7 else IVORY)
-		v.face(x,1.75,.235,x+.04,h-.045,.241,s,Color("#FFE7A3"))
-		v.face(x,h-.052,.241,x+.04,h-.022,.26,s,BRASS)
+		leaf.face(x,1.30,.228,x+.04,h-.045,.235,s,Color("#9AD5CC") if i%7 else IVORY)
+		leaf.face(x,1.75,.235,x+.04,h-.045,.241,s,Color("#FFE7A3"))
+		leaf.face(x,h-.052,.241,x+.04,h-.022,.26,s,BRASS)
 	for x: float in [-.15,.15]:
-		v.face(c+x-.018,1.28,.24,c+x+.018,2.013,.269,s,HONEY)
-	v.face(c-.41,1.606,.241,c+.41,1.647,.273,s,HONEY)
-	v.face(c-.44,1.24,.203,c+.44,1.30,.29,s,HONEY)
+		leaf.face(c+x-.018,1.28,.24,c+x+.018,2.013,.269,s,HONEY)
+	leaf.face(c-.41,1.606,.241,c+.41,1.647,.273,s,HONEY)
+	leaf.face(c-.44,1.24,.203,c+.44,1.30,.29,s,HONEY)
 	# Letter slot, envelope seal, latch, handle and hinges.
-	v.face(c-.31,.932,.203,c+.31,1.114,.249,s,DARK)
-	v.face(c-.30,.958,.249,c+.30,1.105,.263,s,BRASS)
-	v.face(c-.26,1.004,.263,c+.26,1.063,.275,s,DARK)
-	v.face(c-.17,.930,.275,c+.17,1.045,.290,s,IVORY)
+	leaf.face(c-.31,.932,.203,c+.31,1.114,.249,s,DARK)
+	leaf.face(c-.30,.958,.249,c+.30,1.105,.263,s,BRASS)
+	leaf.face(c-.26,1.004,.263,c+.26,1.063,.275,s,DARK)
+	leaf.face(c-.17,.930,.275,c+.17,1.045,.290,s,IVORY)
 	for i in 5:
 		for side: int in [-1,1]:
 			var x := c+side*.032*i
-			v.face(x-.017,.964+.014*i,.29,x+.017,.98+.014*i,.299,s,HONEY)
-	v.face(c-.03,.937,.299,c+.03,.994,.317,s,Color("#CC5741"))
-	v.face(c+.43,.82,.204,c+.55,1.12,.248,s,BRASS)
-	v.face(c+.465,.88,.248,c+.51,.943,.257,s,DARK)
-	v.face(c+.45,1.0,.248,c+.53,1.077,.349,s,OAK)
-	v.face(c+.344,.995,.349,c+.54,1.072,.394,s,BRASS)
+			leaf.face(x-.017,.964+.014*i,.29,x+.017,.98+.014*i,.299,s,HONEY)
+	leaf.face(c-.03,.937,.299,c+.03,.994,.317,s,Color("#CC5741"))
+	leaf.face(c+.43,.82,.204,c+.55,1.12,.248,s,BRASS)
+	leaf.face(c+.465,.88,.248,c+.51,.943,.257,s,DARK)
+	leaf.face(c+.45,1.0,.248,c+.53,1.077,.349,s,OAK)
+	leaf.face(c+.344,.995,.349,c+.54,1.072,.394,s,BRASS)
 	for h: float in [.24,1.03,1.87]:
 		v.face(c-.63,h,.204,c-.55,h+.17,.267,s,BRASS)
 

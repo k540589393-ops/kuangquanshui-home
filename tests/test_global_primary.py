@@ -22,6 +22,25 @@ class GlobalPrimary(RoomFixture):
         with self.assertRaises(ValueError):
             primary.enabled(self.base)
 
+    def test_paid_only_by_explicit_configuration(self):
+        cfg = self.base/"studio_primary.json"
+        cfg.write_text(json.dumps(primary.PAID))
+        free = dict(consecutive_failures=11, last_error_category="rate_limited", backoff_until=9999999999)
+        (self.base/".studio_state.json").write_text(json.dumps(free))
+        paid = primary.model_state(free, primary.PAID)
+        self.assertFalse(paid.get("backoff_until"))
+        self.assertEqual(primary.model_state(paid, primary.SOURCE)["backoff_until"], free["backoff_until"])
+        self.assertEqual(primary.model_state(dict(free,last_retry_after_seconds=600), primary.PAID)
+                         ["backoff_until"], free["backoff_until"])
+        self.assertFalse(primary.wait_for_studio(self.base))
+        self.assertEqual(primary.auxiliary_route(self.base), ["--studio-global", "deepseek-v4.1-flash-sg"])
+        with patch.object(studio, "DATA_DIR", self.base), patch.object(studio, "_http_json", self.bridge), \
+                patch.object(studio.mac_workspace, "DEFAULT_WORKSPACE_ROOT", self.base / "ws"), \
+                patch.object(visitor_agency, "call_real_llm", return_value={"action":"keep_current"}) as call:
+            result = studio.step(True, self.base, trigger="scheduled_heartbeat")
+            self.assertEqual(call.call_args.kwargs["studio_model"], primary.PAID["inference_model"])
+            self.assertEqual(result["inference_model"], primary.PAID["inference_model"])
+
     def test_studio_and_revocation(self):
         config = self.base / "studio_primary.json"
         config.write_text(json.dumps(primary.SOURCE))

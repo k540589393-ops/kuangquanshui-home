@@ -672,6 +672,7 @@ func _sync() -> void:
 	elif _tab == 0 and _selected.size() == 1 and _sources.has(_selected[0]):
 		var source: Dictionary = _sources[_selected[0]]
 		_labels.help.text = "%s · 初始 %d  你补给 %d  原有 %d" % [_selected[0],source.get("initial",0),source.get("guest",0),source.get("legacy",0)]
+		if source.get("shop",0)>0: _labels.help.text+="  小店 %d"%source.shop
 	_buttons.before.visible = browsing
 	_buttons.after.visible = browsing
 	var pages := maxi(ceili(_lines.size()/4.0), 1)

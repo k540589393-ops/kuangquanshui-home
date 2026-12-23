@@ -580,11 +580,12 @@ def link_inventory(info, objects, kitchen):
     for row in by_piece.values():
         row["contents"] = []
     for key, rows in (("object_id", objects.get("objects", {})),
+                      ("shop_item", objects.get("market", {}).get("items", {})),
                       ("bowl", kitchen.get("tableware", {}).get("pieces", {}))):
         for oid, item in rows.items():
             row = by_piece.get(item.get("at"))
             if row is not None:
-                row["contents"].append({key: oid, "slot": item["slot"], "name": item["name"],
+                row["contents"].append({key: oid, "slot": item["slot"], "name": item.get("name",item.get("kind","")),
                                         "kind": item.get("kind", item.get("form", ""))})
     for row in by_piece.values():
         row["contents"].sort(key=lambda it: it["slot"])

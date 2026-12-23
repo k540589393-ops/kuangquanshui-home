@@ -73,6 +73,17 @@ static func model(p:Dictionary) -> VoxelMeshBuilder:
 		_flower(v,0,30,0,flower,phase==4)
 		_flower(v,-6,23,1,flower.lightened(.12),phase==4)
 		_flower(v,6,24,0,flower.darkened(.06),phase==4)
+	# The bent brass pipe ends over the soil. One blue band per eight hours.
+	# A plant-only photo does not include this removable fixture.
+	if p.has("drip"):
+		var brass := Color("#D39955")
+		v.fill_box(-8,1,4,-8,14,4,brass)
+		v.fill_box(-8,14,4,-4,14,4,brass)
+		v.fill_box(-4,12,4,-4,14,4,brass)
+		v.fill_box(-10,15,2,-6,21,6,Color("#CCE9ED"))
+		if p.level>0: v.fill_box(-9,15,3,-7,14+p.level,6,Color("#51ACD5"))
+		v.fill_box(-9,22,3,-7,22,5,CREAM)
+		v.fill_box(-9,10,4,-7,11,6,{"fault":Color("#EF774D"),"installed":CREAM,"enabled":MINT}[p.drip])
 	return v
 
 
@@ -127,7 +138,7 @@ static func sync(home,pots:Dictionary,fixtures:Dictionary,moved:Dictionary={}) -
 		if wrapper==null: continue
 		var base:Node3D=wrapper.get_node("MeshPivot").get_child(0) if active else wrapper.get_child(0)
 		var p:Dictionary=pots[uid]
-		var stamp:String=p.id+p.stage+str(p.dry)
+		var stamp:String=p.id+p.stage+str(p.dry)+p.get("drip","")+str(p.get("level",0))
 		var prior:=wrapper.get_node_or_null("SeedPot")
 		if moved.get("home")==uid and moved.at!=uid:
 			if prior:

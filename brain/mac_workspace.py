@@ -3,7 +3,7 @@
 《矿泉水的家》真实 Mac 独立工作区、上网求知、编程执行与工具库模块 (Mac Workspace)
 
 核心安全与独立边界：
-  1. 全部文件操作严格限制在独立根目录（默认 ~/Documents/Kuangquanshui，测试时为 TemporaryDirectory），
+  1. 全部文件操作严格限制在独立根目录（由 workspace_location 选择，测试时为 TemporaryDirectory），
      解析软链接并禁止路径逃逸、禁止读写凭据/密钥类文件名。
   2. 命令执行仅开放受限开发工具（python3 / node），shell=False，剥离全部宿主环境变量与 API Key，
      HOME 指向她自己的工作区，严格超时与输出截断，不抢占用户键鼠。
@@ -33,7 +33,9 @@ from pathlib import Path
 
 from home_storage import atomic_write_json as _atomic_write_json
 
-DEFAULT_WORKSPACE_ROOT = Path.home() / "Documents" / "Kuangquanshui"
+from workspace_location import active_root
+
+DEFAULT_WORKSPACE_ROOT = active_root(Path.home())
 PROJECT_DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 ALLOWED_EXECUTABLES = {

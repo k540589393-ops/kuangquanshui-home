@@ -26,7 +26,7 @@ from pathlib import Path
 import mac_workspace
 from funnel_report import creation_facts, classify_provenance
 import visitor_agency
-from home_storage import atomic_write_json
+from home_storage import atomic_write_json, recent_jsonl
 from studio import primary
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -34,7 +34,7 @@ DATA_DIR = PROJECT_ROOT / "data"
 
 VALID_ORIGINS = ("owner_commission", "shared_goal", "self_wish", "derived_project")
 VALID_STATUSES = ("clarifying", "active", "paused", "completed", "cancelled")
-VALID_PRESENCE = ("available", "busy", "dnd")
+VALID_PRESENCE = ("available", "busy", "dnd", "work", "study", "rest", "bedtime")
 
 
 def _now_iso() -> str:
@@ -48,17 +48,7 @@ def _make_id(prefix: str, seed: str) -> str:
 
 
 def _read_jsonl(path: Path, limit: int = 20) -> list[dict]:
-    if not path.exists():
-        return []
-    out: list[dict] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            out.append(json.loads(line))
-        except Exception:
-            continue
-    return out[-limit:]
+    return recent_jsonl(path, limit, valid_only=True)
 
 
 def _append_jsonl(path: Path, item: dict) -> None:
@@ -74,9 +64,10 @@ def get_owner_presence(data_dir: Path | None = None) -> dict:
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(d, dict) and d.get("mode") in VALID_PRESENCE:
-                return d
-        except Exception:
+                return {"mode": d["mode"], "updated_at": str(d.get("updated_at", ""))[:19]}
+        except (OSError, ValueError, RecursionError):
             pass
+        return {"mode": "dnd", "updated_at": ""}
     return {"mode": "available", "updated_at": ""}
 
 
@@ -602,7 +593,7 @@ def send_ai_message(
     if not msg_text:
         return {"ok": False, "execution_status": "empty_message", "error": "Message text cannot be empty"}
     presence = get_owner_presence(base)
-    if respect_presence and presence.get("mode") in ("busy", "dnd"):
+    if respect_presence and presence.get("mode") != "available":
         return {
             "ok": False,
             "deferred": True,
@@ -721,14 +712,24 @@ def process_owner_message(
         }
         if llm_callable is not None:
             decision = llm_callable(COMPILER_SYSTEM_PROMPT, payload)
-        elif local and base.resolve() == DATA_DIR.resolve() and primary.enabled(base):
-            route = primary.SOURCE["inference_provider"]
+        elif local and base.resolve() == DATA_DIR.resolve() and (source := primary.selected(base)):
+            route = source["inference_provider"]
             prompt = COMPILER_SYSTEM_PROMPT + (
                 "\n日常生活中可自行去工具台编程制作家具、试摆和布置房间。"
                 "此处只处理对话与项目，不能替代实际制作，是否回应、接受或行动由你决定。"
             )
-            decision = visitor_agency.call_real_llm(prompt, payload, studio_global=True)
-            if not primary.enabled(base):
+            if primary.wait_for_studio(base):
+                finish("cooling")
+                return {"ok": False, "degraded": True, "owner_message": owner_msg, "error": "cooling"}
+            try:
+                decision = visitor_agency.call_real_llm(prompt, payload, studio_global=True,
+                                                         studio_model=source["inference_model"])
+            except visitor_agency.LLMCallError as exc:
+                if exc.error_category == "rate_limited" and exc.http_status == 429:
+                    until = time.time() + max(360, exc.retry_after_seconds or 0)
+                    atomic_write_json(base / ".primary_wait.json", {"until":max(until, primary.chat_deadline(base))})
+                raise
+            if primary.selected(base) != source:
                 raise visitor_agency.LLMCallError("Primary changed", error_category="primary_stale")
         else:
             decision = visitor_agency.call_real_llm(COMPILER_SYSTEM_PROMPT, payload)
@@ -739,7 +740,7 @@ def process_owner_message(
             raise ValueError("Missing reply text")
     except Exception as exc:
         kind = getattr(exc, "error_category", "")
-        status = {"timeout": "timeout", "auth_error": "unavailable", "rate_limited": "unavailable",
+        status = {"timeout": "timeout", "auth_error": "unavailable", "rate_limited": "cooling",
                   "format_error": "invalid", "primary_stale": "unavailable"}.get(kind, "failed")
         if isinstance(exc, ValueError):
             status = "invalid"

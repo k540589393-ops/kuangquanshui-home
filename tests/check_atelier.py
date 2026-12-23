@@ -44,6 +44,47 @@ def check(root):
         assert(panel.view.frames[1].notes[0].text=="GUEST_DETAIL")
         assert(not main.objects.mark_art(panel.uid,rev,panel.view.frames[1].id,Vector2.ZERO,"STALE"))
     main.workshop_panel.dismiss()
+    if not atelier.walls.is_empty():
+        var invite = main.invitation
+        assert(invite.pending() and invite.notice().is_empty())
+        var held = invite.held_picture()
+        assert(held.get_image().get_pixel(24,24).to_html(false)=="44aa88")
+        var pose = main.character._current_pose
+        main.character._current_pose = "paint_inspect"
+        main.character.set_held_picture(held)
+        main.character.show_reference_frame(0.5)
+        assert(not main.character._reference_frame.visible and main.character._held_picture.texture==null)
+        main.character._current_pose = "idle"
+        main.character.set_held_picture(held)
+        main.character.show_reference_frame(0.5)
+        assert(main.character._held_picture.texture!=null)
+        main.character._current_pose = pose
+        main.character.show_reference_frame(-1)
+        assert(main.character._held_picture.texture==null)
+        main._sync_desktop_toolbar()
+        var side = main.life_sidebar
+        assert(side._sharing)
+        var y = 63 if side._folded else side.size.y-72
+        assert(side.activate(side.get_global_transform()*Vector2(210,y)))
+        var shared = main.art_panel.share
+        assert(main.art_panel.visible and shared.visible and shared.pictures.size()==2)
+        assert(main.http_bridge._handle_capture_preview({}).get("error")=="private_overlay")
+        var first = shared.view
+        assert(first.text=="PRIVATE_ASK")
+        assert(shared.pictures[1].texture.get_image().get_pixel(24,24).to_html(false)=="eebbaa")
+        var pick = InputEventMouseButton.new()
+        pick.button_index=MOUSE_BUTTON_LEFT
+        pick.pressed=true
+        shared.pictures[1].size=Vector2(250,250)
+        pick.position=Vector2(75,200)
+        shared._pick(pick,1)
+        shared.note.text="PRIVATE_FEEDBACK"
+        shared._send("乙")
+        assert(not main.art_panel.visible and not invite.pending() and shared.pictures.is_empty())
+        assert(not invite.answer(first.id,first.rev,"甲","",0,Vector2.ZERO))
+        assert(not invite.change({"op":"show","keys":invite.context().selected,"rev":invite.context().rev,"text":""},"again"))
+    else:
+        assert(not main.invitation.pending())
     assert(main.character.global_position==start and not main.character._is_walking)
 """
     data, env, room, visible, choose, completed, http = setup(root, ui, "hang_art")
@@ -87,9 +128,18 @@ def check(root):
         two = use("palette", "frame_art", choice="b", rim="oak", token=token, **ref)
         right = next(f["frame"] for f in two["frames"] if f["choice"] == "b")
         assert src.read_bytes() == original
+        assert not visible["_share"]
         use("gallery", "hang_art", fail=True, frame=left)
         assert use("gallery", "hang_art", frame=left, beside=right, share=True)["walls"]
         assert src.read_bytes() == original
+        choices = visible["_share"]["choices"]
+        assert len(choices)==2 and all(c["kind"]=="画作" for c in choices)
+        assert "png" not in str(choices) and "work_share" not in visible["_kitchen"]
+        keys = [c["key"] for c in choices]
+        assert choose(action="keep_current",work_share=dict(op="show",keys=keys,text="PRIVATE_ASK"))["ok"]
+        refresh()
+        assert visible["_share"]["state"]=="open"
+        assert "PRIVATE_ASK" not in json.dumps(http("GET","/state"))
         assert art.apply_strokes("sky", [dict(op="dot", x=24, y=24, color="#FF0000")],
                                  data_dir=data, sync_room=False)["ok"]
         changed = src.read_bytes()
@@ -98,6 +148,15 @@ def check(root):
 
     with server(root, env, room):
         frames = {f["frame"]: f for f in refresh()["frames"]}
+        response=visible["_share"]["answer"]
+        assert response["choice"]=="乙" and response["preferred"]==response["on"]==keys[1]
+        assert response["note"]=="PRIVATE_FEEDBACK" and all(abs(a-b)<0.001 for a,b in zip(response["point"],[.3,.8]))
+        assert choose(action="keep_current",work_share=dict(op="withdraw"))["ok"]
+        refresh()
+        assert visible["_share"]["state"]=="withdrawn" and "answer" not in visible["_share"]
+        assert choose(action="keep_current",work_share=dict(op="show",keys=keys[:1]))["ok"]
+        refresh()
+        assert visible["_share"]["state"]=="open"
         mark = frames[right]["marks"][0]
         assert not frames[left]["marks"] and mark["x"] == .25 and mark["y"] == .75
         assert "GUEST_DETAIL" not in json.dumps(http("GET", "/state"))
@@ -106,6 +165,10 @@ def check(root):
         answered = use("gallery", "reply_art", frame=right, **reply)
         assert next(f for f in answered["frames"] if f["frame"] == right)["marks"][0]["reply"] == "DETAIL_REPLY"
         use("gallery", "hang_art", frame=right, share=True)
+        assert visible["_share"]["state"]=="expired"
+        assert "PRIVATE_FEEDBACK" not in json.dumps(http("GET","/state"))
+        for log in data.glob("*.jsonl"):
+            assert "PRIVATE_FEEDBACK" not in log.read_text() and "PRIVATE_ASK" not in log.read_text()
         use("gallery", "remove_art", fail=True, frame=left)
         removed = use("gallery", "remove_art", frame=right)
         assert not removed["walls"] and len(removed["frames"]) == 2

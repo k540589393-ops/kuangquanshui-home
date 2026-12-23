@@ -11,6 +11,9 @@ var appearance
 var foyer
 var objects
 var art_studio
+var invitation
+var company
+var doorstep
 var _key := ""
 
 
@@ -56,7 +59,27 @@ func request(body: Dictionary) -> Dictionary:
 			if resident_screen!=null: view.observation=resident_screen.context()
 			if objects != null:
 				view.facilities = objects.context()
+			if doorstep!=null:
+				var entry: Dictionary=doorstep.context()
+				if not entry.is_empty(): view.desktop_entry=entry
+			if company!=null:
+				var gesture: Dictionary = company._home.handplay.context()
+				if not gesture.is_empty(): view.handplay=gesture
+				var point: Dictionary = company._home.spot.context()
+				if not point.is_empty(): view.spot_invite=point
+				var card: Dictionary = company.card_context()
+				if not card.is_empty(): view.postcard = card
+				var quiet_time: Dictionary = company.context()
+				if not quiet_time.is_empty():
+					view.quiet_company = quiet_time
+			if invitation!=null:
+				var shares: Dictionary = invitation.context()
+				if not shares.is_empty():
+					view.work_share = shares
 			if art_studio != null:
+				var request_info: Dictionary = art_studio.request_context()
+				if not request_info.is_empty():
+					view.art_request = request_info
 				var materials: Dictionary = art_studio.context()
 				if not materials.is_empty():
 					view.art_studio = materials
@@ -77,6 +100,34 @@ func request(body: Dictionary) -> Dictionary:
 					if invitation.get("author")=="guest" and invitation.get("status")=="pending":
 						view[area].invite={}
 			return {"ok":true, "view":view}
+		"desktop_entry":
+			if doorstep!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":doorstep.change(body.order,body.decision)}
+			return {"ok":false}
+		"handplay":
+			if company!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":company._home.handplay.answer(body.order,body.decision)}
+			return {"ok":false}
+		"spot_invite":
+			if company!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":company._home.spot.answer(body.order,body.decision)}
+			return {"ok":false}
+		"postcard":
+			if company!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":company.card_reply(body.order,body.decision)}
+			return {"ok":false}
+		"quiet_company":
+			if company!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":company.respond(body.order,body.decision)}
+			return {"ok":false}
+		"work_share":
+			if invitation!=null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":invitation.change(body.order,body.decision)}
+			return {"ok":false}
+		"art_request":
+			if art_studio != null and body.get("order") is Dictionary and body.get("decision") is String:
+				return {"ok":art_studio.request_change(body.order,body.decision)}
+			return {"ok":false}
 		"observation":
 			if resident_screen!=null and body.get("order") is Dictionary and body.get("decision") is String:
 				return {"ok":resident_screen.change(body.order,body.decision)}

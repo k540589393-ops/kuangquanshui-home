@@ -37,6 +37,8 @@ def source(ctx, plan, ops, mode, easel):
     if not isinstance(token,str) or auth.get("room_pid")!=ctx.kitchen_pid or live.get("active_room_id")!=ctx.observed_room:
         raise ValueError("source_unavailable")
     card = latest.get("art_studio",{})
+    if token and token == card.get("token") and card.get("request_id") and card.get("grid"):
+        return {"changed_topic":{"kind":"card","token":token,"subject":title,"request_id":card["request_id"]}}
     if token and token == card.get("token") and card.get("topic","").strip() not in ("",title):
         return {"changed_topic":{"kind":"card","token":token,"subject":title}}
     for idea in latest.get("foyer",{}).get("ideas",[]):

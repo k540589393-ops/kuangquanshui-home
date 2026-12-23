@@ -1,10 +1,19 @@
 extends RefCounted
 
 signal wall_changed
+signal public_sources_changed
 signal journal_changed
 const Exhibits := preload("display_items.gd")
 const Packed := preload("packed_items.gd")
 const Ware := preload("tableware.gd")
+const Friend := preload("paper_friend.gd")
+var friend := Friend.new()
+const Market := preload("market.gd")
+const Dripper := preload("dripper.gd")
+var _next_drip := 0
+const Anniversaries := preload("anniversaries.gd")
+const Visitors := preload("visitors.gd")
+const Outside := preload("outside.gd")
 const Garden := preload("garden.gd")
 const Linen := preload("linen.gd")
 const Bedside := preload("bedside.gd")
@@ -15,6 +24,7 @@ const Prints := preload("prints.gd")
 const Penbox := preload("penbox.gd")
 const Folio := preload("folio.gd")
 const ExhibitRoom := preload("exhibit_room.gd")
+const Pieces := preload("home_pieces.gd")
 const Textiles := preload("soft_goods.gd")
 const StudyAids := preload("study_aids.gd")
 const SmallTools := preload("small_tools.gd")
@@ -53,6 +63,7 @@ func setup(home) -> void:
 		raw = {"version":1,"rev":0,"objects":{},"folders":{},"used":{}}
 	if raw.get("version") != 1 or not raw.get("objects") is Dictionary or not raw.get("folders") is Dictionary or not raw.get("used") is Dictionary or not raw.has("rev"):
 		return
+	if not Pieces.loadable(raw.get("pieces",{})): return
 	if not raw.get("fittings",{}) is Dictionary: return
 	for value in raw.get("fittings",{}).values():
 		if not value is bool: return
@@ -80,6 +91,14 @@ func setup(home) -> void:
 	if not Linen.valid(raw.linen): return
 	if not raw.has("garden"): raw.garden=Garden.empty()
 	if not Garden.valid(raw.garden): return
+	if not Friend.valid(raw.get("friend",{})):
+		raw.invalid_friend=raw.friend
+		raw.erase("friend")
+	if not Dripper.valid(raw.get("dripper",{})):
+		# Quarantine only the faulty attachment. Never trust it to water or
+		# disable unrelated furniture in an older home.
+		raw.invalid_dripper = raw.dripper
+		raw.erase("dripper")
 	_state = raw
 	_ready = true
 
@@ -123,6 +142,8 @@ func fixtures() -> Dictionary:
 				duplicate[f.uid] = true
 			f.slots = int(_state.get("capacities",{}).get(f.uid,f.slots))
 			f.room_id = rid
+			if Pieces.ANCHORS.has(item.type): f.extra=Pieces.ANCHORS[item.type]
+			if f.role=="planter": f.mount=JSON.stringify([rid,item.get("grid"),item.get("rotation",0)]).sha256_text()
 			f.location = str(layout.room_name).left(18)
 			Controls.describe(f,_state)
 			found[f.uid] = f
@@ -159,6 +180,16 @@ func leave_supply(uid:String,revision:int,kind:String) -> bool:
 	return Linen.supply(next.linen,uid,kind,int(Time.get_unix_time_from_system())) and _save(next)
 
 
+func guest_piece(uid:String,revision:int,order:Dictionary) -> bool:
+	if not available() or revision!=_state.rev or order.get("op")=="bath_soak": return false
+	var f:Dictionary=fixtures().get(uid,{})
+	if not f.has("extra") or not _home.character.facility_op.is_empty(): return false
+	# Changing the ledger revision during travel would invalidate her own order.
+	if _home.autonomy._pending_task.get("interaction_extra",{}).has("facility"): return false
+	var next:=_state.duplicate(true)
+	return Pieces.change(next,f,order) and _save(next)
+
+
 func prepared_kit() -> String:
 	if not available() or _state.linen.held.get("used",true): return ""
 	return _state.linen.held.token
@@ -192,7 +223,7 @@ func context() -> Dictionary:
 	var shelf:=false
 	for f in places.values():
 		if f.role=="shelf": shelf=true
-	return {"garden":Garden.context(_state.garden,places,int(Time.get_unix_time_from_system())),
+	return {"home_pieces":Pieces.view(_state.get("pieces",{}),places),"occasions":_state.get("occasions",{}).duplicate(true),"visitors":Visitors.view(_home,_state,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"outside":Outside.view(_state,places,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"market":Market.view(_home.autonomy.kitchen.ledger._state),"friend":friend.view(_state.get("friend",{})),"dripper":_state.get("dripper",{}).duplicate(true),"garden":Garden.context(_state.garden,places,int(Time.get_unix_time_from_system())),
 		"linen":Linen.context(_state.linen,places,int(Time.get_unix_time_from_system())),"bedside":Bedside.context(_home,_state.bedside),"sketch":Sketch.context(_home,_state.sketch,places),"prints":_state.prints.duplicate(true),"atelier":_atelier_view(),"folio":Folio.context(_state),"gallery":ExhibitRoom.context(_state),"textiles":Textiles.context(_home,_state,places),"mailbox":_home.foyer.tray_view() if _home.foyer!=null else {},
 		"joinery":Joinery.context(_home,_state),"small_tools":SmallTools.context(_state),"study_aids":StudyAids.context(_state,_printed_library()),"library":Books.context(_printed_library(),shelf),"rev":_state.rev,"shared_items":visible_items(),"fixtures":places.values(),"objects":_state.objects.duplicate(true),
 		"folders":_state.folders.duplicate(true),"last":_state.get("last",{}).duplicate(true)}
@@ -214,11 +245,12 @@ func _save(candidate: Dictionary) -> bool:
 	var journal:bool=candidate.bedside.display!=_state.bedside.display
 	var lighting:bool=candidate.bedside.lamps!=_state.bedside.lamps or candidate.bedside.quiet_until!=_state.bedside.quiet_until
 	_state = candidate
+	if candidate.has("pieces"): Pieces.sync(_home,candidate.pieces,fixtures())
 	if candidate.has("fittings"): Controls.sync(_home,fixtures())
 	if exhibits_changed: Exhibits.sync(_home,_state.objects,fixtures())
 	if _state.has("textiles"): Textiles.sync(_home,_state.textiles,fixtures())
 	if gallery_changed or exhibits_changed: ExhibitRoom.sync(_home,_state,fixtures())
-	if planted or adjusted: sync_wall(0.0)
+	if planted or adjusted or candidate.has("dripper") or candidate.get("last",{}).get("op")=="remove_drip": sync_wall(0.0)
 	if journal: journal_changed.emit()
 	if lighting: Bedside.sync(_home,_state.bedside)
 	if moved:
@@ -228,6 +260,8 @@ func _save(candidate: Dictionary) -> bool:
 	if cookbook: _home._refresh_kitchen()
 	if changed:
 		sync_wall(0.0)
+	if changed or exhibits_changed:
+		public_sources_changed.emit()
 	if changed or replied:
 		wall_changed.emit()
 	return true
@@ -246,6 +280,10 @@ static func _make(data: Dictionary, kind, name, at: String, cell: int, owner: St
 
 
 # Public projection has no private names, counts, versions, notes or source paths.
+func display_token(id: String) -> String:
+	return _state.objects.get(id,{}).get("placed",{}).get("token","")
+
+
 func visible_items() -> Array:
 	var result := []
 	var places := fixtures()
@@ -255,6 +293,11 @@ func visible_items() -> Array:
 		if not f.is_empty() and (f.role=="display" or (f.shared and obj.slot==1)):
 			result.append({"id":id,"uid":f.uid,"name":obj.name,"kind":obj.kind,"where":f.location+" · "+f.name,
 				"slot":obj.slot,"withdraw":obj.offered})
+	for id in _merchandise():
+		var item:Dictionary=_merchandise()[id]
+		var cabinet:Dictionary=places.get(item.at,{})
+		if item.slot==1 and cabinet.get("shared",false):
+			result.append({"id":id,"uid":item.at,"name":item.kind,"kind":"小店","where":cabinet.location+" · "+cabinet.name,"slot":1,"withdraw":false})
 	var pieces:=_vessels()
 	for id in pieces:
 		var p:Dictionary=pieces[id]
@@ -263,6 +306,15 @@ func visible_items() -> Array:
 			result.append({"id":id,"uid":p.at,"name":p.name,"kind":p.pattern+p.form,"where":f.location+" · "+f.name,
 				"slot":1,"withdraw":false})
 	return result
+
+
+func gift_view(uid:String) -> Dictionary:
+	if not available() or _home.resident_screen.closed: return {}
+	return Market.Gifts.guest_view(_home.autonomy.kitchen.ledger._state.get("market",{}),uid)
+
+
+func _merchandise() -> Dictionary:
+	return _home.autonomy.kitchen.ledger._state.get("market",{}).get("items",{})
 
 
 func _vessels() -> Dictionary:
@@ -274,6 +326,10 @@ func _occupied(uid:String,slot:int) -> bool:
 
 
 static func label(op:String) -> String:
+	if op in Pieces.LABELS: return Pieces.LABELS[op]
+	if op in Anniversaries.LABELS: return Anniversaries.LABELS[op]
+	if op in Visitors.LABELS: return Visitors.LABELS[op]
+	if op in Outside.LABELS: return Outside.LABELS[op]
 	if op in Controls.LABELS: return Controls.LABELS[op]
 	if op in Joinery.LABELS: return Joinery.LABELS[op]
 	if op in SmallTools.LABELS: return SmallTools.LABELS[op]
@@ -283,6 +339,10 @@ static func label(op:String) -> String:
 	if op in Folio.LABELS: return Folio.LABELS[op]
 	if op in Penbox.LABELS: return Penbox.LABELS[op]
 	if op in Ware.LABELS: return Ware.LABELS[op]
+	if op in Friend.LABELS: return Friend.LABELS[op]
+	if op in Market.Gifts.LABELS: return Market.Gifts.LABELS[op]
+	if op in Market.LABELS: return Market.LABELS[op]
+	if op in Dripper.LABELS: return Dripper.LABELS[op]
 	if op in Garden.LABELS: return Garden.LABELS[op]
 	if op in Linen.LABELS: return Linen.LABELS[op]
 	if op in Bedside.LABELS: return Bedside.LABELS[op]
@@ -291,6 +351,10 @@ static func label(op:String) -> String:
 
 
 static func pose(op) -> String:
+	if op in Pieces.LABELS: return "inspect_low"
+	if op in Anniversaries.LABELS: return "diary_write" if op=="day_letter" else "read"
+	if op in Visitors.LABELS: return "inspect_low" if op in ["take_parcel","offer_water"] else "read"
+	if op in Outside.LABELS: return "paint_inspect"
 	if op in Controls.LABELS: return "inspect_low"
 	if op in Joinery.LABELS: return "inspect_low"
 	if op in ["swap_cups","rinse_tip","fresh_rinse"]: return "wash_hands"
@@ -303,7 +367,8 @@ static func pose(op) -> String:
 	if op in Folio.LABELS: return "computer_observe"
 	if op in Penbox.LABELS: return "paint_inspect"
 	if op in ["study_plant","clear_study"]: return "paint_inspect"
-	if op in Ware.LABELS or op in Linen.LABELS or op in Garden.LABELS: return "inspect_low"
+	if op in Friend.LABELS: return "paint_inspect"
+	if op in Market.Gifts.LABELS or op in Market.LABELS or op in Dripper.LABELS or op in Ware.LABELS or op in Linen.LABELS or op in Garden.LABELS: return "inspect_low"
 	if op in Bedside.LABELS: return Bedside.pose(op)
 	if op in Sketch.LABELS: return "paint_inspect"
 	if op in Prints.LABELS: return "paint_inspect" if op in ["print_piece","clear_piece"] else "read"
@@ -314,11 +379,19 @@ static func pose(op) -> String:
 
 func sync_wall(delta:float) -> void:
 	if not _ready or not _home._house.active: return
+	if delta>0 and _state.get("dripper",{}).get("phase") in ["installed","enabled"] and Time.get_ticks_msec()>=_next_drip:
+		_next_drip=Time.get_ticks_msec()+5000
+		if available():
+			var candidate:=_state.duplicate(true)
+			if Dripper.deliver(candidate,fixtures(),int(Time.get_unix_time_from_system())): _save(candidate)
 	_wall_delay-=delta
 	if delta>0 and _wall_delay>0: return
 	_wall_delay=0.25
 	# Read-only for this pass. Never retain across layout edits or door transitions.
 	var current := fixtures()
+	Pieces.sync(_home,_state.get("pieces",{}),current)
+	Visitors.sync(_home,_state)
+	Outside.sync(_home,_state,current)
 	StudyAids.sync(_home,_state,current)
 	Controls.sync(_home,current)
 	Joinery.sync(_home,_state,current)
@@ -333,6 +406,10 @@ func sync_wall(delta:float) -> void:
 		var now:=int(Time.get_unix_time_from_system())
 		for uid in _state.garden.pots:
 			growing[uid]=Garden.state(_state.garden.pots[uid],now)
+			var drip:Dictionary=_state.get("dripper",{})
+			if drip.get("uid")==uid and drip.phase in ["installed","enabled","fault"]:
+				growing[uid].drip=drip.phase
+				growing[uid].level=ceili(drip.water/28800.)
 		Garden.Flowers.sync(_home,growing,current,_state.get("small_tools",{}).get("pot",{}))
 	Bedside.sync(_home,_state.bedside)
 	Sketch.sync(_home,_state.sketch,delta==0)
@@ -432,6 +509,10 @@ func _atelier_view() -> Dictionary:
 
 func _change(next: Dictionary, f: Dictionary, order: Dictionary) -> bool:
 	var op = order.get("op")
+	if op in Pieces.LABELS: return Pieces.change(next,f,order)
+	if op in Anniversaries.LABELS: return Anniversaries.change(_home,next,f,order)
+	if op in Visitors.LABELS: return Visitors.change(_home,next,f,order)
+	if op in Outside.LABELS: return Outside.change(_home,next,f,order)
 	if op in Controls.LABELS: return Controls.change(next,f,op)
 	if op in Penbox.LABELS: return Penbox.change(_home,next,f,order)
 	if op in ["desk_copy","erase_detail"] and next.get("study_aids",{}).get("pins",{}).has(f.uid): return false
@@ -441,6 +522,8 @@ func _change(next: Dictionary, f: Dictionary, order: Dictionary) -> bool:
 	if op in StudyAids.LABELS: return StudyAids.change(_home,next,f,order)
 	if op in SmallTools.LABELS: return SmallTools.change(_home,next,f,order)
 	if op in Joinery.LABELS: return Joinery.change(_home,next,f,order)
+	if op in Friend.LABELS: return Friend.change(_home,next,f,order)
+	if op in Dripper.LABELS: return Dripper.change(next,f,order)
 	if op in Garden.LABELS: return SmallTools.garden_change(next,f,order)
 	if op in Linen.LABELS: return Linen.change(next.linen,f,order,int(Time.get_unix_time_from_system()))
 	if op in Bedside.LABELS: return Bedside.change(_home,next.bedside,f,order)
@@ -481,7 +564,7 @@ func _change(next: Dictionary, f: Dictionary, order: Dictionary) -> bool:
 		var size = order.get("slots")
 		if not (size is int or size is float) or size!=int(size) or size<1 or size>8 or size==f.slots:
 			return false
-		for row in next.objects.values()+_vessels().values():
+		for row in next.objects.values()+_vessels().values()+_merchandise().values():
 			if row.at==f.uid and row.slot>size:
 				return false
 		if not next.has("capacities"):
@@ -527,6 +610,9 @@ func test_order(room: String, item: String, order: Dictionary, decision: String,
 	if order.op in Textiles.MAIL:
 		if f.role!="gallery" or not _home.foyer.handle_tray(order,decision,false): return {}
 		return {"mail_action":true}
+	if order.op in Market.LABELS or order.op in Market.Gifts.LABELS:
+		if not Market.transact(self,_home.autonomy.kitchen.ledger,f,order,decision,false): return {}
+		return {"shop":f}
 	if order.op in Ware.LABELS:
 		if order.op=="shelve_bowl":
 			var slot=order.get("slot")
@@ -546,6 +632,7 @@ func finish(room: String, item: String, order: Dictionary, decision: String, pos
 	if next.is_empty():
 		return false
 	if next.has("mail_action"): return _home.foyer.handle_tray(order,decision,true)
+	if next.has("shop"): return Market.transact(self,_home.autonomy.kitchen.ledger,next.shop,order,decision,true)
 	if next.has("cupboard"): return _home.autonomy.kitchen.ledger.cupboard(next.cupboard,order,decision,true)
 	if next.has("wear"): return _home.appearance.respond(next.wear).get("ok",false)
 	if next.get("shopping")==true:
@@ -555,6 +642,8 @@ func finish(room: String, item: String, order: Dictionary, decision: String, pos
 		if not is_instance_valid(node) or node.get_meta("uid")!=order.uid: return false
 		if node.get_meta("level")!=(1. if next.fittings[order.uid] else 0.): return false
 	if order.op in Joinery.LABELS and not Joinery.final_readback(_home,next,order): return false
+	if order.op in ["plant_seed","lift_pot"] and next.get("dripper",{}).get("phase") in ["installed","enabled"]:
+		if not Dripper._fits(next,fixtures().get(next.dripper.uid,{}),next.dripper): next.dripper.phase="fault"
 	next.used[decision]=true
 	next.last={"op":order.op,"uid":order.uid,"at":Time.get_datetime_string_from_system()}
 	if next.has("trial"):

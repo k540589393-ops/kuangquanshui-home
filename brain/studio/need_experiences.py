@@ -16,6 +16,11 @@ _EFFECTS = {
     "cat_watch": {"fun": 8},
     "cat_response": {"fun": 8, "company": 12},
     "dialogue": {"company": 16},
+    "together": {"company": 12},
+    "play": {"fun": 12, "company": 8},
+    "making": {"fun": 12},
+    "meeting": {"company": 8},
+    "bird": {"fun": 8},
 }
 
 
@@ -49,7 +54,7 @@ def _rows(path):
         rows = read_jsonl(path, limit=256)
     except (OSError, ValueError, RecursionError):
         return []
-    return [r for r in rows if isinstance(r, dict) and not (r.get("test") or r.get("is_test"))]
+    return [r for r in rows if isinstance(r, dict) and not any(r.get(k) for k in ("test","is_test","demo","synthetic","replay","degraded"))]
 
 
 def _unique(rows, field):
@@ -73,7 +78,7 @@ def _decisions(base, start, end, isolated):
         out = row.get("outcome")
         if not isinstance(out, dict) or any(
             isinstance(proof, dict) and (proof.get("isolated", isolated) is not isolated
-                                         or proof.get("test") or proof.get("is_test"))
+                                         or any(proof.get(k) for k in ("test","is_test","demo","synthetic","replay","degraded")))
             for proof in (out, out.get("room_receipt"), out.get("canvas_receipt"))
         ):
             continue
@@ -109,7 +114,7 @@ def _painting(row):
             and bool(re.fullmatch(r"[a-f0-9]{16}", _text(receipt.get("pixel_version")))))
 
 
-def _activity(row, event, end):
+def _activity(row, event, end, living=False):
     out = row["outcome"]
     receipt = out.get("room_receipt")
     if not isinstance(receipt, dict):
@@ -133,6 +138,17 @@ def _activity(row, event, end):
             and _stamp(row["timestamp"]) <= _stamp(event.get("started")) <= _stamp(event.get("ended")) <= end):
         return None
     pair = event.get("item"), event.get("actual")
+    if living and event.get("contact") is True:
+        if pair == ("sunny_cat","cat_play"):
+            return "play"
+        op = event.get("facility_op")
+        if op and op == out.get("facility_op"):
+            if op in ("gift_craft", "make_friend", "install_drip"):
+                return "making"
+            if op in ("greet_guest", "offer_water", "gift_accept"):
+                return "meeting"
+            if op == "watch_bird":
+                return "bird"
     if pair in (("bookshelf", "read"), ("diary", "diary_read")):
         return "reading"
     if pair == ("sunny_cat", "watch_cat"):
@@ -162,7 +178,7 @@ def _conversations(base, start, end, isolated):
 
 
 def recent(base: Path, since_iso: str | dict, now_iso: str, *, isolated: bool = False,
-           enabled=None, excluded=()) -> list[dict]:
+           enabled=None, excluded=(), living=False) -> list[dict]:
     """At most five anonymous candidates since opt-in. No prompt, point or log write here."""
     end = _stamp(now_iso)
     if end < datetime.min + timedelta(hours=1) or type(isolated) is not bool:
@@ -199,11 +215,11 @@ def recent(base: Path, since_iso: str | dict, now_iso: str, *, isolated: bool = 
     for did, event in _unique(unique_events.values(), "decision_id").items():
         if did not in decisions or event.get("isolated", isolated) is not isolated:
             continue
-        kind = _activity(decisions[did], event, end)
+        kind = _activity(decisions[did], event, end, living)
         if kind and any(k in starts and _stamp(decisions[did]["timestamp"]) >= starts[k]
                         for k in _EFFECTS[kind]):
             offer(kind, did, _stamp(event["ended"]))
     if "company" in starts:
         for parent, sent in _conversations(base, starts["company"], end, isolated):
             offer("dialogue", parent, sent)
-    return sorted(candidates, key=lambda x: (x["timestamp"], x["token"]), reverse=True)[:5]
+    return sorted(candidates, key=lambda x: (x["timestamp"], x["token"]), reverse=True)[:32 if living else 5]

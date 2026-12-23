@@ -13,14 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 def read_rows(path):
     if not path.exists():
         return
-    with path.open(encoding="utf-8") as source:
+    # A write in progress can end mid-codepoint. Preserve the break without
+    # exposing any content or dropping the next valid observation.
+    with path.open("rb") as source:
         for line in source:
-            try:
-                data = json.loads(line)
-                if isinstance(data, dict):
-                    yield data
-            except ValueError:
+            if not line.strip():
                 continue
+            try:
+                data = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                data = None
+            yield data if isinstance(data, dict) else None
 
 
 def resources(samples):
@@ -57,29 +60,61 @@ def stamp(iso):
     return dt.datetime.fromisoformat(iso).timestamp()
 
 
+def child_observations(counts):
+    """Consecutive positive samples, not proof that the same PID persisted."""
+    positive = longest = current = cleared = 0
+    for n in counts:
+        if type(n) is not int or n < 0:
+            current = None
+        elif n == 0:
+            cleared += bool(current)
+            current = 0
+        else:
+            positive += 1
+            current = (current or 0) + 1
+            longest = max(longest, current)
+    return dict(positive=positive, longest_run=longest,
+                current_run=current if counts else None, followed_by_zero=cleared)
+
+
 def coverage(events, beats, now, hours=24):
     """Require a single uninterrupted segment, including head and tail samples."""
     if hours not in (24, 48):
         raise ValueError("expected 24 or 48 hours")
-    started = [e for e in events if e.get("event") == "started"]
+    started = [i for i, e in enumerate(events) if e and e.get("event") == "started"]
     if not started:
         return {"ready": False, "reason": "no_start"}
-    start = started[-1]
+    offset = started[-1]
+    start = events[offset]
     pid = start.get("pid")
     if type(pid) is not int or pid <= 0:
         return {"ready": False, "reason": "invalid_pid"}
     # Only inspect the last run, even if a PID is reused or the wall clock changes.
-    offset = max(i for i, event in enumerate(events) if event.get("event") == "started")
+    breaks = Counter()
+    # A corrupt row has no trustworthy timestamp. Restart at the next
+    # observable sample or heartbeat, even when the numerical gap is small.
+    last_gap = -1
+    beat_gap = None
     try:
         origin = stamp(start["at"])
-        live = [e for e in events[offset:] if e.get("pid") == pid]
+        live = []
+        for e in events[offset:]:
+            if e is None:
+                last_gap = len(live)
+                breaks["unreadable_record"] += 1
+            elif e.get("pid") == pid:
+                live.append(e)
         if any(e.get("event") == "exit" for e in live):
             return {"ready": False, "reason": "exited", "pid": pid}
-        samples = [e for e in live if e.get("event") == "sample"]
+        samples = [e for e in live[max(0, last_gap):] if e.get("event") == "sample"]
         if any(stamp(e["at"]) > now for e in live):
             return {"ready": False, "reason": "clock_reversed", "pid": pid}
         times, invalid = [], []
         for beat in beats:
+            if beat is None:
+                beat_gap = len(times)
+                breaks["unreadable_record"] += 1
+                continue
             if beat.get("trigger_source") != "scheduled_heartbeat":
                 continue
             t = stamp(beat["timestamp"])
@@ -101,7 +136,10 @@ def coverage(events, beats, now, hours=24):
     # A missing probe, pause, or long heartbeat gap ends the current segment.
     # Resume only at a new scheduled beat, never sum disconnected intervals.
     bound = times[0]
-    breaks = Counter()
+    if last_gap >= 0:
+        bound = max(bound, stamp(samples[0]["at"]) if samples else now + 1)
+    if beat_gap is not None:
+        bound = max(bound, times[beat_gap] if beat_gap < len(times) else now + 1)
     for t in invalid:
         breaks["invalid_heartbeat"] += 1
         bound = max(bound, t+1)
@@ -151,6 +189,7 @@ def coverage(events, beats, now, hours=24):
     children = [m.get("zombie_children") for m in measures]
     counts = [n for n in children if type(n) is int and n >= 0]
     latest = children[-1] if children else None
+    result["child_observations"] = child_observations(children)
     result["zombie_children"] = dict(
         count=len(counts), peak=max(counts, default=None),
         latest=latest if type(latest) is int and latest >= 0 else None)

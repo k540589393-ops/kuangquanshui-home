@@ -23,13 +23,15 @@ from collections import defaultdict
 from pathlib import Path
 
 if __package__:
+    from .workspace_location import active_root
     from .furniture_evidence import FurnitureEvidence, unique_events
 else:
+    from workspace_location import active_root
     from furniture_evidence import FurnitureEvidence, unique_events
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
-DEFAULT_WS_ROOT = Path.home() / "Documents" / "Kuangquanshui"
+DEFAULT_WS_ROOT = active_root(Path.home())
 
 NATURAL_TRIGGERS = frozenset({"scheduled_heartbeat", "focus_continuation"})
 IDEA_ACTIONS = frozenset({"propose_project", "update_long_project"})

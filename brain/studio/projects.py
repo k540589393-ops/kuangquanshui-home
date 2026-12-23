@@ -5,7 +5,7 @@ import re
 import room_sandbox
 import scene_drafts
 
-from .context import ActionContext, ActionResult
+from .context import ActionContext, ActionResult, with_predecessor
 from .state import append_jsonl, save_active_project, shelved_projects, switch_project
 
 
@@ -392,7 +392,7 @@ def scene_draft_tool(ctx: ActionContext, plan: dict) -> ActionResult:
     if op == "preview_model":
         res = scene_drafts.preview_draft_model_only(draft_id, data_dir=ctx.base_dir, root=ctx.ws_root)
         ok_mv, mv_res = ctx.send_room_move("computer", ctx.thought or f"🧪 独立查看模型草稿 {draft_id}") if res.get("ok") else (None, {"skipped": True})
-        return ActionResult({"action": "scene_draft_tool", "op": op, "ok": bool(res.get("ok")), "approach_ok": ok_mv, "draft_id": draft_id, "execution_status": res.get("execution_status", "preview_failed"), "preview": res.get("preview", {}), "room_receipt": mv_res}, target_item="computer" if res.get("ok") else "", work_id=draft_id)
+        return ActionResult({"action": "scene_draft_tool", "op": op, "ok": bool(res.get("ok")), "approach_ok": ok_mv, "draft_id": draft_id, "execution_status": res.get("execution_status", "preview_failed"), "preview": with_predecessor(res.get("preview", {}), plan), "room_receipt": mv_res}, target_item="computer" if res.get("ok") else "", work_id=draft_id)
     if op == "abandon":
         res = scene_drafts.abandon_scene_draft(draft_id, reason=str(plan.get("reason", "")), data_dir=ctx.base_dir)
         return ActionResult({"action": "scene_draft_tool", "op": op, **res}, work_id=draft_id)

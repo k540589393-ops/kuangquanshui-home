@@ -69,6 +69,15 @@ func run() -> void:
 	tick()
 	assert(before == life.need_clock())
 	tick(3)
+	# A finished quiet hold must stop credit, even if the next decision
+	# leaves the character in exactly the same pose and on the same cell.
+	assert(bridge._handle_hold_decision(req).ok)
+	tick()
+	life._decision_lock_until=0.
+	life._sync_rest(3.)
+	assert(not actor.quiet_rest)
+	tick(3)
+	assert(life.need_clock().rest_s==1200,"credited after wake")
 	# Speech interrupts an idle rest, even when her feet stay at the same point.
 	assert(bridge._handle_hold_decision(req).ok)
 	tick()
@@ -93,6 +102,12 @@ func run() -> void:
 		if not actor._is_walking:
 			break
 	assert(actor._current_pose == "sleep" and life.last_execution_fact.reached_target)
+	assert(not actor.bed_motion.contact)
+	# Being on the correct cell at the edge of the bed is not yet sleep.
+	tick(3)
+	assert(life.need_clock().rest_s==1200,"counted during approach")
+	for frame in 90: actor._process(.04)
+	assert(actor.bed_motion.contact and actor.bed_motion.eyelids==1.)
 	tick(6)
 	assert(life.need_clock().rest_s == 1205)
 	life._finish_experience()

@@ -212,6 +212,24 @@ func run() -> void:
 		write_fixture(STATE,broken)
 		press_n()
 		assert_closed()
+	# The new readings have their own ledger. An old value is never shown in its place.
+	write_fixture(POLICY,{"enabled":true,"mode":"living"})
+	press_n()
+	assert_closed()
+	var living=journal.duplicate(true)
+	living.enabled=["satiety","energy","cleanliness","fun","company"]
+	living.policy={"revision":1,"allowed":living.enabled,"mode":"living"}
+	living.values={"satiety":82,"energy":11,"cleanliness":61,"fun":53,"company":50}
+	write_fixture("res://data/.needs/living.json",living)
+	press_n()
+	assert(panel.visible and panel._values==living.values)
+	assert(not "levels" in main.http_bridge._handle_get_state())
+	press_n()
+	pin()
+	assert(panel.pinned and panel._values==living.values)
+	pin()
+	assert_closed()
+	DirAccess.remove_absolute("res://data/.needs/living.json")
 	# Default policy keys, zero, fully rated and unrated are distinct.
 	write_fixture(POLICY,{"enabled":true})
 	journal.enabled = ["satiety","energy","cleanliness","fun","company"]

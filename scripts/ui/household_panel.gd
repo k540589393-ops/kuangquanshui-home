@@ -15,6 +15,7 @@ var entries:={}
 var rooms:={}
 var _zones:={}
 var station:=""
+var devices:=preload("piece_panel.gd").new()
 
 
 func _button(x:int,y:int,w:int,label:String,callback:Callable,primary:=false) -> Button:
@@ -37,6 +38,9 @@ func setup(p) -> void:
 		entries[role]=_button(x,458,121,{"journal":"日记桌","closet":"衣柜","bedside":"床头灯"}[role],_browse.bind(role))
 	entries.planter=_button(334,18,158,"窗台花园",_browse.bind("planter"),true)
 	_button(516,18,198,"下一只用品篮",_cycle).name="NextBasket"
+	_button(191,18,126,"生活家具",devices.open,true).name="Furniture"
+	add_child(devices)
+	devices.setup(self)
 
 
 func open(id:String) -> void:
@@ -47,6 +51,7 @@ func open(id:String) -> void:
 
 
 func close() -> void:
+	devices.close(false)
 	hide()
 	rooms.clear()
 	_zones.clear()
@@ -118,7 +123,7 @@ func _gui_input(event:InputEvent) -> void:
 func _draw() -> void:
 	if rooms.is_empty(): return
 	draw_style_box(panel._style(Color("#fffdf6"),20),Rect2(Vector2.ZERO,size))
-	_text(30,48,390,"起居   /   门外用品篮",23)
+	_text(30,48,152,"起居用品篮",23)
 	draw_style_box(panel._style(Color("#f3ecde"),16),Rect2(22,78,402,445))
 	draw_style_box(panel._style(Color("#e8f3ee"),16),Rect2(441,78,395,445))
 	_text(42,117,178,"小屋平面图",19,TEAL)

@@ -39,6 +39,8 @@ static func build(kind: String, state: Dictionary = {}, style: Dictionary = {}) 
 		"linen_rack": _linen(v)
 	var finish:=Finish.new(style)
 	var base:=finish.mesh(v, kind.to_pascal_case())
+	if kind=="linen_rack":
+		for part in base.get_children(): part.scale.z=.2
 	if kind=="lounge_sofa":
 		var pillow:=cushion()
 		base.add_child(pillow)

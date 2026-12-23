@@ -7,15 +7,21 @@ extends Node3D
 const WhaleLook := preload("res://scripts/character/whale_look.gd")
 const WhaleTail := preload("res://scripts/character/whale_tail.gd")
 const WhaleOutfit := preload("res://scripts/character/whale_outfit.gd")
+const Gesture:=preload("gesture.gd")
 const Motion := preload("res://scripts/character/whale_motion.gd")
 const Moon := preload("res://scripts/character/moon_mesh.gd")
 var _bell_skirt := false
 var _long_hair := false
 var _bob := false
+var _pieces:Dictionary={}
 var _studio_bob := false
 var _linen := false
 const CELL := 0.013
 var _motion: Motion
+var bed_motion:=preload("bed_motion.gd").new()
+var quiet_rest:=false
+var rest_weight:=0.
+var frozen_motion:=false
 
 signal walked_center
 var joinery_result:={}
@@ -25,6 +31,8 @@ signal arrived_at_destination
 
 var _path: Array[Vector3] = []
 var _path_idx: int = 0
+var desktop_display
+var desktop_distance := 0.0
 var _is_walking: bool = false
 var _anim_time: float = 0.0
 var _current_pose: String = "idle" # idle, walk, paint, work, read, sleep
@@ -54,6 +62,8 @@ var _face_mat: ShaderMaterial
 var _face_override: String = ""
 var _lip_sync_amp: float = 0.0
 var _brush_prop: Node3D
+var _reference_frame: Node3D
+var _held_picture: Sprite3D
 var _brush_tip_mat: StandardMaterial3D
 var _book_prop: Node3D
 var _leaf: Node3D
@@ -82,6 +92,7 @@ var _interact_room: RoomBuilder = null
 var _interact_item_id: String = ""
 var _interact_mode: String = ""
 var _counter_started := 0.0
+var _bite:=0.
 var _kitchen_op := ""
 var _cooking_method := ""
 var _utensils := {}
@@ -147,13 +158,14 @@ func _ready() -> void:
 
 ## Only swap the surface on each joint. The arms, tools, expression controller,
 ## current motion, contact targets and the actor's privacy stay in place.
-func set_appearance(person: String, outfit: String, person_design: Dictionary = {}, outfit_design: Dictionary = {}) -> void:
+func set_appearance(person: String, outfit: String, person_design: Dictionary = {}, outfit_design: Dictionary = {}, pieces: Dictionary = {}) -> void:
 	if person not in ["sea", "pixel", "clay","moonhair","sketch"] or outfit not in ["apron", "toggle", "cape","moonlace"]:
 		return
-	var change_person := person != _person or person_design != _person_design
-	var change_outfit := outfit != _outfit or outfit_design != _outfit_design
+	var change_person: bool = pieces.get("hair")!=_pieces.get("hair") or person != _person or person_design != _person_design
+	var change_outfit := pieces!=_pieces or outfit != _outfit or outfit_design != _outfit_design
 	if _style_mode == "upgraded" and not change_person and not change_outfit:
 		return
+	_pieces=pieces.duplicate()
 	_person = person
 	_outfit = outfit
 	_person_design = person_design.duplicate(true)
@@ -175,23 +187,28 @@ func _mount(joint: Node3D, model: Node3D) -> void:
 func _dress(change_person: bool, change_outfit: bool) -> void:
 	if change_person:
 		var look := WhaleLook.new(CELL, "sea" if _person in ["moonhair","sketch"] else _person, _person_design)
-		_studio_bob = _person=="sketch" and _person_design.is_empty()
+		var bob:="" if _pieces.get("hair")!="bob156" else "bob"
+		_studio_bob = not bob.is_empty() or _person=="sketch" and _person_design.is_empty()
 		_bob = _studio_bob or (_person=="sea" and _person_design.is_empty())
 		_long_hair = _bob or (_person=="moonhair" and _person_design.is_empty())
-		_mount(_head_pivot, Moon.part("head",0,_bob,_studio_bob) if _long_hair else look.head())
+		_mount(_head_pivot, Moon.part("head",0,_bob,_studio_bob,bob) if _long_hair else look.head())
 		_mount(_left_ear_pivot, Moon.part("ear",-1,_bob,_studio_bob) if _long_hair else look.ear(-1))
 		_mount(_right_ear_pivot, Moon.part("ear",1,_bob,_studio_bob) if _long_hair else look.ear(1))
-		_mount(_hair_back_pivot, Moon.part("back",0,_bob,_studio_bob) if _long_hair else look.hair())
+		_mount(_hair_back_pivot, Moon.part("back",0,_bob,_studio_bob,bob) if _long_hair else look.hair())
 		_mount(_ahoge_pivot, Moon.part("tuft",0,_bob,_studio_bob) if _long_hair else look.spout())
 		var fin := Vector3(38,21,15)*Moon.UNIT if _long_hair else Vector3(18,19,2)*CELL
 		if _bob: fin=Vector3(33,22,-1)*Moon.UNIT
 		if _studio_bob: fin=Vector3(6,47,-23)*Moon.UNIT
+		if not bob.is_empty(): fin=Vector3(3,35,-31)*Moon.UNIT
+		for loop in [_left_ear_pivot,_right_ear_pivot]:
+			loop.scale=Vector3.ONE*(.49 if not bob.is_empty() else 1.)
 		_left_ear_pivot.position = fin * Vector3(-1,1,1)
 		_right_ear_pivot.position = fin
 		_hair_back_pivot.rotation.y = 0.0
 		_hair_back_pivot.scale = Vector3.ONE
 		_hair_back_pivot.position = Vector3.ZERO if _long_hair else Vector3(0,10,-16)*CELL
 		_ahoge_pivot.position = Vector3.UP*(54 if _bob else 69)*Moon.UNIT if _long_hair else Vector3(0,38,1)*CELL
+		if not bob.is_empty(): _ahoge_pivot.position=Vector3(0,40,-10)*Moon.UNIT
 		_mount(_tail_pivot, look.tail(false))
 		_mount(_tail_fin_pivot, look.tail(true))
 		look.fit_face(_face_mesh, _face_mat)
@@ -206,13 +223,25 @@ func _dress(change_person: bool, change_outfit: bool) -> void:
 		_update_face_expression()
 	if change_outfit:
 		var clothes := WhaleLook.new(CELL, "apron" if _outfit=="moonlace" else _outfit, _outfit_design)
-		_linen = _outfit == "apron" and _outfit_design.is_empty()
+		var wrap:bool=_pieces.get("skirt")=="wrap155"
+		var puff:bool=_pieces.get("blouse")=="puff155"
+		var navy:bool=_pieces.get("shoes")=="navy"
+		var strap:bool=_pieces.get("anklet")=="foam154"
+		_linen = wrap or _outfit == "apron" and _outfit_design.is_empty()
 		_bell_skirt = _linen or (_outfit=="moonlace" and _outfit_design.is_empty())
-		_mount(_torso, Moon.part("torso",0,_linen) if _bell_skirt else clothes.torso())
-		_mount(_left_arm, Moon.part("arm",-1,_linen) if _bell_skirt else clothes.arm(-1))
-		_mount(_right_arm, Moon.part("arm",1,_linen) if _bell_skirt else clothes.arm(1))
-		_mount(_left_leg, Moon.part("shoe",-1,_linen) if _bell_skirt else clothes.leg(-1))
-		_mount(_right_leg, Moon.part("shoe",1,_linen) if _bell_skirt else clothes.leg(1))
+		_mount(_torso, Moon.part("torso",0,_linen,false,"wrap" if wrap else "") if _bell_skirt else clothes.torso())
+		for side:int in [-1,1]:
+			var arm:=_left_arm if side<0 else _right_arm
+			var leg:=_left_leg if side<0 else _right_leg
+			var sleeve:=Moon.part("arm",side,_linen,false,"puff" if puff else "") if _bell_skirt or puff else clothes.arm(side)
+			_mount(arm,sleeve)
+			var style:=("navy" if navy else "base")+("strap" if strap else "")
+			var boot:=Moon.part("shoe",side,_linen,false,style) if _bell_skirt or navy else clothes.leg(side)
+			if strap and not (_bell_skirt or navy):
+				var extra:=Moon.part("strap",side)
+				extra.get_child(0).reparent(boot,false)
+				extra.free()
+			_mount(leg,boot)
 		_motion.fit(self)
 	# Keep crown and feet at the same heights when mixing the two proportions.
 	var factor := 1.0 if _long_hair == _bell_skirt else (0.714 if _long_hair else 1.40)
@@ -386,7 +415,48 @@ func _build_body_meshes() -> void:
 	_build_handheld_props(4.0 * CELL)
 
 
+func set_held_picture(texture: Texture2D) -> void:
+	if not is_instance_valid(_held_picture):
+		return
+	_held_picture.texture = texture
+	_held_picture.visible = texture!=null
+	if texture!=null:
+		_held_picture.pixel_size = 0.165 / texture.get_width()
+
+
+func show_reference_frame(age: float) -> void:
+	# A presentation only. No change to the resident's pose, destination or decision.
+	if not is_instance_valid(_reference_frame):
+		return
+	_reference_frame.visible = age>=0 and _current_pose=="idle" and not _is_walking and not greeting_active()
+	if not _reference_frame.visible:
+		set_held_picture(null)
+		return
+	var lift := smoothstep(0.0,0.4,age)
+	var center := (_left_arm.position+_right_arm.position)*0.5
+	var sway := 0.012*sin(age*3.1)
+	_reference_frame.position = center + Vector3(0,lerpf(-0.22,-0.075,lift)+sway,lerpf(0.18,0.28,lift))
+	_reference_frame.rotation.z = sway*2.0
+	for arm: Node3D in [_left_arm,_right_arm]:
+		var grip := Vector3(signf(arm.position.x)*0.148,-0.04,-0.015)
+		_aim_arm_at_world(arm,_reference_frame.to_global(grip))
+
+
 func _build_handheld_props(vs: float) -> void:
+	var frame := VoxelMeshBuilder.new(CELL)
+	for edge in [-1,1]:
+		frame.fill_box(-12,edge*8-1,0,12,edge*8,1,Color("#efc388"))
+		frame.fill_box(edge*11-1,-8,0,edge*11,8,1,Color("#c48756"))
+	frame.fill_box(-9,-7,0,9,6,0,Color("#fff9e7"))
+	frame.fill_box(5,6,2,8,8,2,Color("#3bada8"))
+	_reference_frame = frame.build_mesh_node("ReferenceFrame")
+	_reference_frame.hide()
+	_held_picture = Sprite3D.new()
+	_held_picture.position = Vector3(0,0,CELL*1.1)
+	_held_picture.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_held_picture.hide()
+	_reference_frame.add_child(_held_picture)
+	_body_root.add_child(_reference_frame)
 	# Rigid voxel tools use the palm as a pivot. No scaling the arm to reach the pot.
 	for pose in ["split_food","plate_food","cook","eat"]:
 		var mesh := VoxelMeshBuilder.new(0.013)
@@ -439,6 +509,7 @@ func _build_handheld_props(vs: float) -> void:
 	_book_prop = Node3D.new()
 	_book_prop.name = "BookProp"
 	_book_prop.position = Vector3(0.5 * vs, -4.5 * vs, 1.8 * vs)
+	_book_prop.set_meta("grip",_book_prop.position)
 	var bk_vb := VoxelMeshBuilder.new(CELL if detailed else vs * 0.68)
 	if detailed:
 		WhaleOutfit.book(bk_vb)
@@ -503,6 +574,7 @@ func set_interaction_context(room: RoomBuilder, item_id: String, mode: String = 
 	_brush_miss=INF
 	tool_step = str(extra.get("tool_step",""))
 	paint_step = str(extra.get("paint_step","")) if mode in ["paint_strokes","paint_inspect"] else ""
+	piece_order=extra.get("facility",{})
 	facility_op = str(extra.get("facility",{}).get("op",""))
 	_turn_to=str(extra.get("facility",{}).get("face",""))
 	_forming = extra.facility if facility_op=="make_bowl" else {}
@@ -529,7 +601,7 @@ func _update_prop_visibility() -> void:
 	for utensil in _utensils.values():
 		utensil.hide()
 	if _brush_prop != null:
-		_brush_prop.visible = (not _is_walking) and (_current_pose in ["paint", "paint_inspect"]) and facility_op not in ["keep_first","finish_day","inspect_pen","store_pen","restore_pen","keep_pen","adjust_easel","clip_draft","take_draft","hang_art","remove_art","frame_art","reply_art","print_piece","clear_piece"]
+		_brush_prop.visible = (not _is_walking) and (_current_pose in ["paint", "paint_inspect"]) and facility_op not in ["watch_bird","keep_first","finish_day","inspect_pen","store_pen","restore_pen","keep_pen","adjust_easel","clip_draft","take_draft","hang_art","remove_art","frame_art","reply_art","print_piece","clear_piece"]
 	if _book_prop != null:
 		_book_prop.visible = (not _is_walking) and (_current_pose == "read")
 	if _quill_prop != null:
@@ -613,6 +685,8 @@ func _make_limb(vs: float, build_fn: Callable) -> Node3D:
 
 
 func clear_room_path() -> void:
+	bed_motion.clear(self)
+	quiet_rest=false
 	# Switching rooms invalidates coordinates. Do not emit a false arrival.
 	set_private_use(false)
 	_path = []
@@ -629,6 +703,13 @@ func walk_along_path(world_path: Array[Vector3], final_look_target: Vector3 = Ve
 	_path_idx = 0
 	_look_target = final_look_target
 	_has_look_target = has_look
+	quiet_rest=false
+	if bed_motion.bound() and bed_motion.phase>0.:
+		bed_motion.leaving=true
+		_is_walking=true
+		_clear_props_and_contact()
+		return
+	bed_motion.clear(self)
 	if _path.is_empty():
 		_is_walking = false
 		_current_pose = "idle"
@@ -697,12 +778,13 @@ func _update_face_expression() -> void:
 	var is_blink := (_blink_eyelids != null and _blink_eyelids.visible and not is_sleep)
 	var is_happy := (not is_sleep) and ((greeting_active() and _express_mode in ["wave", "showcase", "nod"]) or (_current_pose == "pet_cat" and _cat_contact_active))
 	var idle_ok := (_current_pose == "idle" and not _is_walking and not greeting_active() and not _silent_display and not _lip_sync_active)
-	var eff_sleep := 1.0 if is_sleep else (clampf(_idle_face_sleep, 0.0, 1.0) if idle_ok else 0.0)
+	var eff_sleep:float = (bed_motion.eyelids if bed_motion.bound() else 1.0) if is_sleep else (clampf(_idle_face_sleep, 0.0, 1.0) if idle_ok else 0.0)
 	var eff_blink := 1.0 if is_blink else 0.0
 	if is_blink and _blink_phase > 0.0:
 		eff_blink = smoothstep(0.0,0.065,_blink_phase)*smoothstep(0.0,0.038,0.14-_blink_phase)
 	var eff_happy := 1.0 if is_happy else (clampf(_idle_face_happy, 0.0, 1.0) if idle_ok else 0.0)
 	var eff_mouth := (clampf(_lip_sync_amp, 0.0, 1.0) if _lip_sync_active else (clampf(_idle_face_mouth, 0.0, 1.0) if idle_ok else 0.0)) if not is_sleep else 0.0
+	if _current_pose=="eat" and not _lip_sync_active: eff_mouth=.42*_bite
 	_face_mat.set_shader_parameter("sleep_amount", eff_sleep)
 	_face_mat.set_shader_parameter("blink_amount", eff_blink)
 	_face_mat.set_shader_parameter("happy_amount", eff_happy)
@@ -819,6 +901,11 @@ func set_activity_pose(pose: String, bubble_text: String) -> void:
 		_interact_room.set_cat_pet_reaction(false)
 		_cat_contact_active = false
 	_lounge_actions.clear()
+	if pose!="sleep":
+		bed_motion.clear(self)
+	elif _interact_room!=null and not bed_motion.bound():
+		bed_motion.begin(self,_interact_room,_interact_item_id)
+	if pose not in ["idle","lounge_sit"]: quiet_rest=false
 	_current_pose = pose
 	_update_prop_visibility()
 	if _silent_display:
@@ -947,6 +1034,7 @@ func set_thought(bubble_text: String) -> void:
 
 
 func _screen_glance(delta: float) -> void:
+	if quiet_rest: return
 	_glance_wait -= delta
 	if _glance_wait > 0.0 and _glance_time <= 0.0:
 		return
@@ -978,14 +1066,31 @@ func _screen_glance(delta: float) -> void:
 		_glance_time = 0.0
 
 
+# Writing global_position decomposes the rotated basis every step. Over long
+# walks this makes the avatar shrink and invalidates unchanged passage proofs.
+func _place_walk_step(point: Vector3) -> void:
+	var parent := get_parent_node_3d()
+	position = point if top_level or parent == null else parent.to_local(point)
+
+
 func _process(delta: float) -> void:
+	if frozen_motion and (bed_motion.bound() or not facility_op.is_empty() or not tool_step.is_empty() or not _kitchen_op.is_empty()): return
+	if bed_motion.leaving:
+		_anim_time+=delta
+		_animate_limbs(delta)
+		_update_face_expression()
+		if not bed_motion.bound():
+			_is_walking=not _path.is_empty()
+			_current_pose="walk" if _is_walking else "idle"
+			if not _is_walking: arrived_at_destination.emit()
+		return
 	var previous_yaw := rotation.y
 	var travelled := 0.0
 	_anim_time += delta
 	# Natural blinking cadence (and softly closed eyes when sleeping)
 	if _blink_eyelids != null:
 		if _current_pose == "sleep":
-			_blink_eyelids.visible = true
+			_blink_eyelids.visible = not bed_motion.bound() or bed_motion.eyelids>.65
 		else:
 			if _blink_phase > 0.0:
 				_blink_phase -= delta
@@ -1004,7 +1109,7 @@ func _process(delta: float) -> void:
 		var dist := to_target.length()
 		if dist < 0.06:
 			travelled = dist
-			global_position = target
+			_place_walk_step(target)
 			walked_center.emit()
 			_path_idx += 1
 			if _path_idx >= _path.size():
@@ -1014,7 +1119,7 @@ func _process(delta: float) -> void:
 		else:
 			var dir := to_target / dist
 			travelled = minf(move_speed * delta, dist)
-			global_position += dir * travelled
+			_place_walk_step(global_position + dir * travelled)
 			var target_yaw := atan2(dir.x, dir.z)
 			rotation.y = lerp_angle(rotation.y, target_yaw, clampf(delta * 10.0, 0.0, 1.0))
 	elif _current_pose in ["pet_cat","watch_cat"] and _interact_room != null:
@@ -1031,11 +1136,18 @@ func _process(delta: float) -> void:
 
 	_update_lip_sync(delta)
 	_advance_idle_sub_action(delta)
-	_animate_limbs(delta,travelled,wrapf(rotation.y-previous_yaw,-PI,PI))
+	if desktop_display!=null and _current_pose=="idle" and desktop_display.activity=="stroll":
+		_current_pose = "walk"
+		_animate_limbs(delta,desktop_distance,0)
+		_current_pose = "idle"
+	else:
+		_animate_limbs(delta,travelled,wrapf(rotation.y-previous_yaw,-PI,PI))
 	_update_face_expression()
 	_screen_glance(delta)
 	if greeting_active():
 		_apply_express_overlay(delta)
+	if desktop_display!=null and _current_pose=="idle":
+		desktop_display.pose(self)
 
 
 func _aim_arm_at_world(arm: Node3D, target_world: Vector3) -> void:
@@ -1080,7 +1192,22 @@ var fitting:Node3D
 var fitting_target:=Vector3.ZERO
 
 
+var bath_stool:Node3D
+var bath_feet:Array[Node3D]=[]
+var piece_order:Dictionary={}
+
+
 func clear_facility() -> void:
+	if is_instance_valid(bath_stool): bath_stool.position=preload("res://scripts/voxel/home_pieces.gd").STORED
+	bath_stool=null
+	for limb in bath_feet:
+		if not is_instance_valid(limb): continue
+		var boot:=limb.get_parent().get_node_or_null("Limb")
+		if boot: boot.show()
+		limb.hide()
+		limb.queue_free()
+	bath_feet.clear()
+	piece_order={}
 	tool_step=""
 	fitting=null
 	joinery_result={}
@@ -1094,12 +1221,14 @@ func clear_facility() -> void:
 		_leaf.hide()
 		_leaf.rotation.z=0.0
 	if is_instance_valid(_book_prop):
+		_book_prop.position=_book_prop.get_meta("grip")
 		_book_prop.scale=Vector3.ONE
 		_book_prop.rotation=Vector3.ZERO
 	facility_op=""
 	_forming={}
 	facility_contact=false
 	if is_instance_valid(_tray):
+		_tray.hide()
 		_tray.queue_free()
 	_tray=null
 
@@ -1161,6 +1290,20 @@ func _read_page(delta:float) -> void:
 	var hold:=smoothstep(0.0,0.20,t)*(1.0-smoothstep(0.84,1.0,t))
 	var turn:=smoothstep(0.34,0.64,t)
 	var reach:=sin(turn*PI)
+	if facility_op in ["celebrate_day","greet_guest","admit_guest","see_off"]:
+		_book_prop.visible=false
+		_right_arm.rotation=Vector3(-1.84,.08,-.74+.35*sin(t*TAU*3))*hold
+		_left_arm.rotation=Vector3(-.4,0,.46 if facility_op=="admit_guest" else .12)*hold
+		if facility_op=="celebrate_day": _left_arm.rotation=Vector3(-1.84,-.08,.68)*hold
+		if facility_op=="admit_guest":
+			_right_arm.rotation=Vector3(-1.13,.19,-.34-.62*turn)*hold
+			_head_pivot.rotation.y=.54*turn*hold
+		elif facility_op=="see_off":
+			_right_arm.rotation.z+=.28*reach
+			_head_pivot.rotation.y=-.37*turn*hold
+		_head_pivot.rotation.x=.16*reach
+		if hold>.9 and t>.55: facility_contact=true
+		return
 	if _reading_seat:
 		var toward:=_interact_room.get_item_world_center(_interact_item_id)-global_position
 		_step_body_for_contact(global_position+toward.limit_length(0.82)*hold,0,-0.16*hold,delta)
@@ -1187,6 +1330,7 @@ func _read_page(delta:float) -> void:
 		_right_arm.rotation.x-=.27*reach
 		_head_pivot.rotation.y=.24*sin(TAU*t)
 	_leaf.rotation.z=turn*PI
+	Gesture.reading(self,t,hold,turn)
 	if hold>0.95 and t>=0.57 and _book_prop.visible and _leaf.visible:
 		facility_contact=true
 
@@ -1224,7 +1368,12 @@ func _tend_pot(delta:float) -> void:
 			for i in 3:
 				var drop:Node3D=_tray.get_child(i+2)
 				drop.visible=tilt>.6
-				drop.global_position=_tray.to_global(Vector3(0,.04,.28))+ahead*.06-Vector3.UP*fmod(elapsed*1.2+.085*i,.25)
+				var nozzle:=_tray.to_global(Vector3(0,.04,.28))
+				var wrapper:Node3D=_interact_room._item_nodes.get(_interact_item_id)
+				var pot:=wrapper.get_node_or_null("SeedPot") if wrapper else null
+				var soil:Vector3=pot.to_global(Vector3(.072,.5,.03)) if pot else nozzle+ahead*.06-Vector3.UP*.25
+				var fall:=fmod(elapsed*2.5+i/3.,1.)
+				drop.global_position=nozzle.lerp(soil,fall)+Vector3.UP*.115*fall*(1.-fall)
 		_aim_arm_at_world(_left_arm,hand-side*.13)
 		_aim_arm_at_world(_right_arm,hand+side*.13)
 	if elapsed>2.2 and reach>.8: facility_contact=true
@@ -1272,6 +1421,12 @@ func _use_piece(delta: float) -> void:
 	var center := _interact_room.get_item_world_center(_interact_item_id)
 	var toward := (center-global_position)*Vector3(1,0,1)
 	var front := global_position+toward.normalized()*0.51
+	if facility_op.ends_with("_drip"):
+		Gesture.irrigate(self,elapsed,delta,enter)
+		return
+	if facility_op.begins_with("shop_") or facility_op in ["craft","show","shelve_bowl","fetch_bowl","resize"]:
+		Gesture.counter(self,elapsed,delta,enter)
+		return
 	if facility_op in preload("res://scripts/integrations/soft_goods.gd").LABELS:
 		var roll:=smoothstep(.95,2.9,elapsed)
 		var lift:=sin(PI*roll)
@@ -1372,7 +1527,9 @@ func _use_counter(delta: float) -> void:
 	match _current_pose:
 		"inspect_low":
 			# Both hands slide a tray out of the shelf or put it back.
-			var slide := (1.0 - cos(elapsed * 2.3)) * 0.5
+			var slide:=smoothstep(.56,2.42,elapsed)
+			if _kitchen_op=="serve": slide=smoothstep(.94,2.96,elapsed)
+			if _kitchen_op=="take_loaf": slide=smoothstep(.5,2.2,elapsed)
 			if _kitchen_op=="mark_recipe":
 				slide=.35+.09*sin(8.*elapsed)
 			if _kitchen_op in ["store","discard_dish"]:
@@ -1416,10 +1573,19 @@ func _use_counter(delta: float) -> void:
 		"cook":
 			if _kitchen_op == "discard":
 				hand += side * sin(cycle) * 0.11
-			elif _cooking_method in ["炒","煎"]:
-				hand += ahead * cos(cycle) * 0.09 + Vector3.UP * lift_arc * 0.08
+			elif _cooking_method=="炒":
+				hand+=ahead*cos(cycle)*.09+Vector3.UP*lift_arc*.102
+				brace+=Vector3.UP*.027*lift_arc
+			elif _cooking_method=="煎":
+				var flip:=smoothstep(.67,.98,sin(cycle*.54))
+				hand+=side*.058*sin(cycle*.54)+Vector3.UP*.128*flip
+				_head_pivot.rotation.z=.073*flip
+			elif _cooking_method=="拌":
+				hand+=(side*sin(cycle*1.36)+ahead*cos(cycle*1.36))*.083
 			else:
-				hand += (side * sin(cycle) + ahead * cos(cycle)) * 0.068
+				hand+=(side*sin(cycle*.62)+ahead*cos(cycle*.62))*.067
+				hand.y+=.071*maxf(0.,cos(cycle*.84))
+			if _kitchen_op=="resume": _head_pivot.rotation.x+=.14*(1.-smoothstep(.0,1.1,elapsed))
 			brace -= side * 0.1
 		"wash_food", "wash_hands":
 			var rub := sin(_anim_time * 7.5) * 0.039
@@ -1453,13 +1619,19 @@ func _use_counter(delta: float) -> void:
 					stream.visible=tilt>.84
 					stream.global_basis=Basis.IDENTITY
 					stream.global_position=hand-side*.10-Vector3.UP*.085
+				if _kitchen_op=="return":
+					hand-=ahead*.137*smoothstep(.8,2.4,elapsed)
+					brace-=ahead*.137*smoothstep(.8,2.4,elapsed)
 				if _kitchen_op=="wash_bowl":
 					hand+=.055*(side*cos(cycle)+ahead*sin(cycle))
 					brace-=side*.07
 		"eat":
-			var lift := smoothstep(-0.4, 0.9, sin(_anim_time * 2.6))
-			hand = hand.lerp(_head_pivot.global_position + ahead * 0.23 + Vector3.UP * 0.085, lift)
-			_head_pivot.rotation.x -= 0.09 * lift
+			var beat:=fposmod(elapsed,2.98)
+			var lift:=smoothstep(.4,1.36,beat)*(1.-smoothstep(1.6,2.4,beat))
+			_bite=smoothstep(1.02,1.36,beat)*(1.-smoothstep(1.51,1.76,beat))
+			hand=hand.lerp(_head_pivot.global_position+ahead*.23+Vector3.UP*.085,lift)
+			_head_pivot.rotation.x-=.09*lift+.024*sin(beat*14.)*smoothstep(1.52,1.8,beat)
+			_head_pivot.rotation.z=.043*lift
 		"table_sit":
 			# Hands rest beside the plate. No motion toward the mouth.
 			_head_pivot.rotation.x = 0.11 + 0.025 * sin(_anim_time * 1.35)
@@ -1495,6 +1667,19 @@ func _animate_limbs(delta: float = 0.016, travelled := 0.0, turn := 0.0) -> void
 	_pose_targets(delta)
 	if _motion != null:
 		_motion.pose(self,delta,travelled,turn)
+	if _book_prop and _book_prop.visible and not facility_op.is_empty() and _current_pose in ["read","diary_read"]:
+		Gesture.align_pages(self)
+	var resting:=quiet_rest and not _is_walking and not greeting_active() and _current_pose in ["idle","lounge_sit"]
+	rest_weight=move_toward(rest_weight,1. if resting else 0.,delta*1.75)
+	if rest_weight>0. and _current_pose in ["idle","lounge_sit"]:
+		var breath:=sin(_anim_time*1.48)
+		_head_pivot.rotation.x=lerpf(_head_pivot.rotation.x,.17+.025*breath,rest_weight)
+		_head_pivot.rotation.y*=1.-rest_weight
+		_idle_face_sleep=maxf(_idle_face_sleep,rest_weight*.78)
+		if _current_pose=="idle":
+			_body_root.position.y=lerpf(_body_root.position.y,.006*breath-.017,rest_weight)
+			for arm in [_left_arm,_right_arm]:
+				arm.rotation.x=lerpf(arm.rotation.x,-.09+.032*breath,rest_weight)
 
 
 func _pose_targets(delta: float) -> void:
@@ -1656,7 +1841,15 @@ func _pose_targets(delta: float) -> void:
 			if not facility_op.is_empty():
 				var elapsed:=_anim_time-_counter_started
 				var reach:=smoothstep(0.0,0.9,elapsed)*(1.0-smoothstep(3.3,4.7,elapsed))
-				if facility_op=="adjust_easel":
+				if facility_op=="watch_bird":
+					_head_pivot.rotation.x=-.18*reach
+					_head_pivot.rotation.y=.24*sin(elapsed*1.8)*reach
+					_right_arm.rotation=Vector3(-1.65,.24,-.22)*reach
+					if elapsed>2.4 and reach>.8: facility_contact=true
+					return
+				if facility_op.ends_with("_friend") or facility_op in ["test_ink","keep_palette","compare_ink","reply_art"]:
+					Gesture.art(self,elapsed,reach,delta)
+				elif facility_op=="adjust_easel":
 					var latch:Dictionary=_interact_room.get_item_interaction_point(_interact_item_id,"height_latch")
 					if latch.get("ok",false):
 						var dy:=.19 if _interact_room.easel_height(_interact_item_id)<0 else -.19
@@ -1771,6 +1964,12 @@ func _pose_targets(delta: float) -> void:
 			_right_arm.rotation.x = -0.22
 			_head_pivot.rotation.x = -0.04
 			_head_pivot.rotation.z = sin(_anim_time * 1.4) * 0.06
+			if tool_step=="failure":
+				var review:=smoothstep(.2,1.5,_anim_time-_counter_started)
+				_head_pivot.rotation.z=-.13*review
+				_head_pivot.rotation.x=.07*review
+			elif tool_step=="inspect" or facility_op in ["preview","review"]:
+				_head_pivot.rotation.y=.14*sin(2.*(_anim_time-_counter_started))
 			if facility_op in preload("res://scripts/integrations/study_aids.gd").LABELS:
 				var elapsed:=_anim_time-_counter_started
 				var reach:=smoothstep(.0,.6,elapsed)*(1.-smoothstep(2.3,3.,elapsed))
@@ -1807,12 +2006,30 @@ func _pose_targets(delta: float) -> void:
 			_right_arm.rotation.x = -0.88 + sin(_anim_time * 8.5) * 0.06
 			_right_arm.rotation.z = sin(_anim_time * 5.2) * 0.12
 			_head_pivot.rotation.x = 0.28
+			if facility_op in ["begin_page","append_page","day_letter"]:
+				var t:=_anim_time-_counter_started
+				var mark:=smoothstep(.53,1.,t)*(1.-smoothstep(3.54,4.8,t))
+				_left_arm.rotation.x=-.58-.48*mark
+				_right_arm.rotation.z=mark*(.145*sin(t*9.)+.22*sin(t*3.6))
+				_right_arm.rotation.x+=.13*mark if facility_op=="append_page" else -.09*mark
+				_head_pivot.rotation.y=.12*sin(t*3.6)*mark
+				_quill_prop.visible=mark>.11
 		"diary_read":
 			_body_root.position.y = sin(_anim_time * 1.8) * 0.01
 			_left_arm.rotation.x = -0.45
 			_right_arm.rotation.x = -0.45
 			_head_pivot.rotation.x = 0.26
 			_head_pivot.rotation.z = sin(_anim_time * 1.5) * 0.05
+			if not facility_op.is_empty():
+				var t:=_anim_time-_counter_started
+				var lift:=smoothstep(0.,1.2,t)*(1.-smoothstep(3.55,4.75,t))
+				var side:=1. if facility_op=="share_page" else (-1. if facility_op=="hide_page" else 0.)
+				_book_prop.visible=lift>.09
+				_book_prop.scale=Vector3.ONE*maxf(.02,lift)
+				_book_prop.rotation.x=.83*lift
+				_left_arm.rotation=Vector3(-1.05,0,.26+.13*side)*lift
+				_right_arm.rotation.x=-(.86+.28*side)*lift
+				_head_pivot.rotation.y=.17*sin(3.*t)*lift
 		"window_gaze":
 			_body_root.position.y = sin(_anim_time * 1.6) * 0.014
 			_left_arm.rotation.x = -0.12
@@ -1820,19 +2037,17 @@ func _pose_targets(delta: float) -> void:
 			_head_pivot.rotation.x = -0.16
 			_head_pivot.rotation.y = sin(_anim_time * 0.9) * 0.14
 		"inspect_low":
+			if facility_op in preload("res://scripts/integrations/home_pieces.gd").LABELS:
+				preload("res://scripts/integrations/home_pieces.gd").animate(self,_anim_time-_counter_started,delta)
+				return
 			if facility_op in ["plant_seed","water_plant","plant_photo","share_plant","hide_plant"]:
 				_tend_pot(delta)
 				return
-			if facility_op in ["take_linen","return_linen","hang_linen"]:
-				var elapsed:=_anim_time-_counter_started
-				var reach:=smoothstep(0.25,1.45,elapsed)*(1.0-smoothstep(3.25,4.7,elapsed))
-				var extend:=smoothstep(0.75,2.7,elapsed)
-				if facility_op=="take_linen": extend=1.0-extend
-				var lift:=1.14+extend*(0.63 if facility_op=="hang_linen" else 0.22)
-				_head_pivot.rotation.x=(0.24-0.29*extend)*reach
-				_left_arm.rotation=Vector3(-lift,0.08,0.15+0.19*extend)*reach
-				_right_arm.rotation=Vector3(-lift-0.06,-0.08,-0.15-0.19*extend)*reach
-				if elapsed>2.55 and reach>0.8: facility_contact=true
+			if facility_op in ["offer_water","take_parcel"] or facility_op.begins_with("gift_"):
+				Gesture.offering(self,_anim_time-_counter_started,delta)
+				return
+			if facility_op in Gesture.LINEN or facility_op in Gesture.CLOSET or facility_op in ["bed_light","quiet_card"]:
+				Gesture.dressing(self,_anim_time-_counter_started,delta)
 				return
 			if facility_op in preload("res://scripts/integrations/joinery.gd").LABELS:
 				preload("res://scripts/integrations/joinery.gd").animate(self,_anim_time-_counter_started,delta)
@@ -1854,16 +2069,6 @@ func _pose_targets(delta: float) -> void:
 				_right_arm.rotation=Vector3(-1.03-lift+.13*sin(6*t),-.12,-.33+slide)*reach
 				if t>3.2 and reach>.90: facility_contact=true
 				return
-			if facility_op in ["bed_light","quiet_card","keep_look","wear_look","drop_look"]:
-				var elapsed:=_anim_time-_counter_started
-				var reach:=smoothstep(0.3,1.5,elapsed)*(1.0-smoothstep(3.1,4.7,elapsed))
-				var closet:=facility_op in ["keep_look","wear_look","drop_look"]
-				_body_root.position.y=-0.04*reach
-				_head_pivot.rotation.x=(-0.16 if closet else 0.10)*reach
-				_left_arm.rotation=Vector3(-1.2,0.15,0.32)*reach if closet else Vector3(-0.23,0,0)
-				_right_arm.rotation=Vector3(-1.38-0.13*sin(3*elapsed),0,-0.26)*reach
-				if elapsed>2.1 and reach>0.8: facility_contact=true
-				return
 			if not facility_op.is_empty():
 				_use_piece(delta)
 				return
@@ -1876,11 +2081,12 @@ func _pose_targets(delta: float) -> void:
 			_head_pivot.rotation.x = 0.30
 			_head_pivot.rotation.z = sin(_anim_time * 1.5) * 0.05
 		"sleep":
-			_body_root.position.y = sin(_anim_time * 1.4) * 0.018
-			_left_arm.rotation.x = 0.0
-			_right_arm.rotation.x = 0.0
-			_head_pivot.rotation.x = 0.25
-			_head_pivot.rotation.z = sin(_anim_time * 1.4) * 0.08
+			if bed_motion.bound():
+				bed_motion.update(self,delta)
+				if bed_motion.invalid: _current_pose="idle"
+			else:
+				_body_root.position.y = sin(_anim_time * 1.4) * 0.008
+				_head_pivot.rotation.x = 0.19
 		_:
 			_apply_idle_micro_animation()
 

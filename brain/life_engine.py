@@ -27,6 +27,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from home_storage import recent_jsonl
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 BRAIN_CONFIG_PATH = DATA_DIR / "brain_config.json"
@@ -68,16 +70,7 @@ def http_json(
 
 
 def read_recent_journal(limit: int = 8) -> list[dict]:
-    if not JOURNAL_PATH.exists():
-        return []
-    lines = [l.strip() for l in JOURNAL_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
-    out = []
-    for line in lines[-limit:]:
-        try:
-            out.append(json.loads(line))
-        except ValueError:
-            continue
-    return out
+    return recent_jsonl(JOURNAL_PATH, limit)
 
 
 def append_journal(entry: dict) -> None:
@@ -211,7 +204,7 @@ def _run_scheduled_studio_if_due(cfg: dict, live: dict, automatic: bool) -> dict
     Gives Kuangquanshui an autonomous thinking/creation opportunity on scheduled heartbeats,
     with rate limiting, pause protection, and exponential failure backoff.
     """
-    from studio import needs, standby
+    from studio import needs, standby, primary
 
     def observe(mode):
         if automatic:
@@ -277,8 +270,18 @@ def _run_scheduled_studio_if_due(cfg: dict, live: dict, automatic: bool) -> dict
                 "set_by_decision_id": wake_gate.get("set_by_decision_id", ""),
             }
 
+    # Desktop chat shares the provider but has no authorization to send chat to standby.
+    source = primary.selected(DATA_DIR)
+    if source:
+        st = primary.model_state(st, source)
+        deadline = primary.chat_deadline(DATA_DIR)
+        if deadline > max(now, st.get("backoff_until", 0)):
+            st.update(backoff_until=deadline, last_error_category="rate_limited", last_http_status=429,
+                      consecutive_failures=max(1, st.get("consecutive_failures", 0)), backoff_reason="chat_429")
+            _save_st()
     use_standby = automatic and standby.eligible(DATA_DIR, st, now)
-    if automatic and now < float(st.get("backoff_until", 0)) and not use_standby:
+    if ((automatic or st.get("last_error_category") == "rate_limited")
+            and now < float(st.get("backoff_until", 0)) and not use_standby):
         observe("freeze")
         stats["skipped"] = int(stats.get("skipped", 0)) + 1
         stats["skipped_backoff"] = int(stats.get("skipped_backoff", 0)) + 1
@@ -317,28 +320,8 @@ def _run_scheduled_studio_if_due(cfg: dict, live: dict, automatic: bool) -> dict
         return {"skipped": True, "reason": "rate_limited", "elapsed": round(now - float(st.get("last_studio_at", 0)), 1)}
 
     trigger = "scheduled_heartbeat" if automatic else "manual_heartbeat"
-    kwargs = {"use_standby": True} if use_standby else {}
-    res = autonomous_studio.run_heartbeat_with_focus(
-        apply_to_room=True, data_dir=DATA_DIR, trigger=trigger, **kwargs)
-    if res.get("skipped"):
-        observe("freeze")
-    st["last_studio_at"] = now
-    st["last_trigger"] = trigger
-    st["last_action"] = res.get("action", "")
-    if use_standby:
-        # A backup turn cannot clear, extend or retry the original provider's fault.
-        st["last_standby_at"] = now
-        st["last_standby_status"] = res.get("execution_status", "skipped")
-        if res.get("degraded"):
-            failures = min(4, int(st.get("standby_failures", 0)) + 1)
-            st.update(standby_failures=failures, standby_retry_at=now + min(1800, 300 * 2**(failures-1)))
-        elif not res.get("skipped"):
-            st.update(standby_failures=0, standby_retry_at=0)
-        _save_st()
-        return res
-    if is_recovery_probe:
-        st["recovery_probe_count"] = int(st.get("recovery_probe_count", 0)) + 1
-    if res.get("degraded"):
+
+    def record_fault(res):
         fails = int(st.get("consecutive_failures", 0)) + 1
         err_cat = str(res.get("llm_error_category", "unknown_error"))
         retry_after = res.get("retry_after_seconds")
@@ -358,16 +341,65 @@ def _run_scheduled_studio_if_due(cfg: dict, live: dict, automatic: bool) -> dict
         # Category-aware respectful backoff honoring server wait hints & bounded recovery probes
         # (fail-1 delays >= 360s on rate_limit/cooldown so 300s heartbeats genuinely back off instead of storming!)
         if err_cat in ("auth_error", "auth_unavailable", "quota_exhausted"):
-            base_delay = min(3600.0, 600.0 * (2 ** (fails - 1)))
+            base_delay = min(3600.0, 600.0 * (2 ** min(8, fails - 1)))
         elif err_cat in ("account_cooldown", "rate_limited"):
-            base_delay = min(1800.0, 360.0 * (2 ** (fails - 1)))
+            base_delay = min(7200.0, 360.0 * (2 ** min(8, fails - 1)))
         elif err_cat == "service_unavailable":
-            base_delay = min(1800.0, 300.0 * (2 ** (fails - 1)))
+            base_delay = min(1800.0, 300.0 * (2 ** min(8, fails - 1)))
         else:
-            base_delay = min(900.0, 120.0 * (2 ** (fails - 1)))
-        delay = max(base_delay, min(7200.0, server_wait))
-        st["backoff_until"] = now + delay
+            base_delay = min(900.0, 120.0 * (2 ** min(8, fails - 1)))
+        delay = max(base_delay, server_wait)
+        st["backoff_until"] = time.time() + delay
         st["backoff_reason"] = f"{err_cat}:server_wait={server_wait:.0f}s" if server_wait > 0 else err_cat
+        return delay
+
+    limited = False
+
+    def primary_limited(error):
+        # Persist before the backup runs, including failures during a focus continuation.
+        nonlocal limited
+        limited = True
+        record_fault({"llm_error_category": "rate_limited", "http_status": 429,
+                      "retry_after_seconds": error.retry_after_seconds})
+        st["last_studio_at"] = now
+        if is_recovery_probe:
+            st["recovery_probe_count"] = int(st.get("recovery_probe_count", 0)) + 1
+        _save_st()
+        return standby.eligible(DATA_DIR, st, time.time())
+
+    kwargs = {"use_standby": True} if use_standby else {}
+    if automatic and not use_standby:
+        kwargs["on_limit"] = primary_limited
+    res = autonomous_studio.run_heartbeat_with_focus(
+        apply_to_room=True, data_dir=DATA_DIR, trigger=trigger, **kwargs)
+    if res.get("skipped"):
+        observe("freeze")
+    st["last_studio_at"] = now
+    st["last_trigger"] = trigger
+    st["last_action"] = res.get("action", "")
+    if limited and not res.get("standby_after_limit"):
+        _save_st()
+        return res
+    if use_standby or limited:
+        # A backup turn cannot clear, extend or retry the original provider's fault.
+        backup = res.get("standby_after_limit") or res
+        st["last_standby_at"] = now
+        st["last_standby_status"] = backup.get("execution_status", "skipped")
+        if backup.get("degraded"):
+            failures = min(4, int(st.get("standby_failures", 0)) + 1)
+            st.update(standby_failures=failures, standby_retry_at=now + min(1800, 300 * 2**(failures-1)))
+        elif not res.get("skipped"):
+            st.update(standby_failures=0, standby_retry_at=0)
+        _save_st()
+        return res
+    if res.get("skipped"):
+        # No provider answer, so this tick cannot establish a recovery.
+        _save_st()
+        return res
+    if is_recovery_probe:
+        st["recovery_probe_count"] = int(st.get("recovery_probe_count", 0)) + 1
+    if res.get("degraded"):
+        delay = record_fault(res)
         res = {**res, "backoff_seconds": round(delay, 1), "recovery_probe": is_recovery_probe}
     else:
         if int(st.get("consecutive_failures", 0)) > 0 and float(st.get("fault_episode_started_at", 0)) > 0:
@@ -556,6 +588,11 @@ def publish_life_plan(cfg, state, automatic):
         "day": choice.get("day", ""),
         "topic": choice.get("topic", ""),
         "wish_id": choice.get("wish_id", ""),
+        # The outer result reports the journal tick, not successful inference.
+        "studio_status": ("failed" if studio_res.get("degraded") else
+                          "skipped" if studio_res.get("skipped") else
+                          "completed" if studio_res.get("ok") else "rejected"),
+        "studio_error_category": studio_res.get("llm_error_category", ""),
         "studio_action": studio_res.get("action", "skipped"),
         "studio_thought": studio_res.get("thought", ""),
         "wish_reconcile": wish_reconcile.get("updated_wishes", []),

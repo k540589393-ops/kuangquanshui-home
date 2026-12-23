@@ -42,7 +42,7 @@ func show_in(home, state: Dictionary) -> void:
 				furniture[rid] = Looks.resolve(state,row.furniture)
 		var face := Looks.resolve(state,state.person)
 		var clothes := Looks.resolve(state,state.outfit)
-		home.character.set_appearance(face.base,clothes.base,face if face.has("colors") else {},clothes if clothes.has("colors") else {})
+		home.character.set_appearance(face.base,clothes.base,face if face.has("colors") else {},clothes if clothes.has("colors") else {},state.get("pieces",{}))
 		selected = Looks.resolve(state,state.light)
 		selected.label = Looks.title("light",state.light)
 	home._house.set_architecture(walls)

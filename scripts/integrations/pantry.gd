@@ -40,7 +40,7 @@ static func _matches(lots: Variant, units: int) -> bool:
 	if not lots is Array or lots.size() > 99:
 		return false
 	for lot in lots:
-		if (not lot is Dictionary or not lot.get("origin") in ["guest", "legacy", "initial"]
+		if (not lot is Dictionary or not lot.get("origin") in ["guest", "legacy", "initial", "shop"]
 				or not lot.get("batch") is String or lot.batch.is_empty()
 				or not _whole(lot.get("at"), 0, 9007199254740991) or not _whole(lot.get("units"), 1, 99)):
 			return false
@@ -98,7 +98,7 @@ static func sources(state: Dictionary) -> Dictionary:
 	for name in state.lots:
 		var counts := {"initial":0, "legacy":0, "guest":0}
 		for lot in state.lots[name]:
-			counts[lot.origin] += int(lot.units)
+			counts[lot.origin] = counts.get(lot.origin,0)+int(lot.units)
 		result[name] = counts
 	return result
 

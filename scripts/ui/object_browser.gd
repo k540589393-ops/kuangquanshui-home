@@ -16,6 +16,17 @@ var _uid := ""
 var _f := {}
 var _versions := []
 var _index := 0
+const Gifts := preload("res://scripts/integrations/gifts.gd")
+var _parcels := false
+var _gift := {}
+var _gifts: Button
+var _accept: Button
+var _decline: Button
+var _paper: Button
+var _goods: Button
+var _send: Button
+var _box := 0
+var _paper_id := 0
 var _kind := 0
 var _message := ""
 var _draft := LineEdit.new()
@@ -49,6 +60,12 @@ func setup(owner_panel) -> void:
 	_switch=_btn(354,393,114,"色卡",_cycle)
 	_offer=_btn(684,393,126,"放进抽屉",_submit,true)
 	_remove=_btn(354,391,146,"取回我的物品",_withdraw)
+	_gifts=_btn(676,91,136,"双向礼物",_toggle_gifts)
+	_accept=_btn(354,144,125,"拆开并收下",_gift_op.bind("accept"),true)
+	_decline=_btn(492,144,104,"婉拒",_gift_op.bind("decline"))
+	_goods=_btn(354,386,134,"",_select_gift.bind(true))
+	_paper=_btn(497,386,121,"",_select_gift.bind(false))
+	_send=_btn(632,386,174,"",_gift_op.bind("send"),true)
 	_version=_btn(690,91,118,"下一版",_next)
 	for line in [_draft,_search]:
 		line.add_theme_font_override("font",panel._font)
@@ -93,6 +110,8 @@ func _journal_refresh() -> void:
 
 
 func _clear() -> void:
+	_parcels=false
+	_gift={}
 	_message=""
 	_search.clear()
 	_draft.clear()
@@ -160,7 +179,68 @@ func _process(delta: float) -> void:
 
 
 func _signature() -> String:
-	return str(objects._state.rev)+str(objects.quiet())+str(objects.fixtures())+str(objects.visible_items())
+	return str(objects._state.rev)+str(objects.quiet())+str(objects.fixtures())+str(objects.visible_items())+str(objects.gift_view(_uid))
+
+
+func _toggle_gifts() -> void:
+	_parcels=not _parcels
+	_draft.clear()
+	_message=""
+	_refresh()
+
+
+func _select_gift(goods:bool) -> void:
+	if goods: _box=(_box+1)%Gifts.PLAYER.size()
+	else: _paper_id=(_paper_id+1)%Gifts.PAPER.size()
+	_refresh()
+
+
+func _gift_op(op:String) -> void:
+	if not _parcels or _gift.is_empty(): return
+	var outgoing:=op=="send"
+	var target:Dictionary=_gift.sent if outgoing else _gift.incoming
+	if outgoing and not target.is_empty(): op="withdraw"
+	var ok:=Gifts.guest(objects,_uid,op,target.get("id",""),Gifts.PLAYER[_box],Gifts.PAPER[_paper_id],_draft.text)
+	if ok: _draft.clear()
+	_message={"send":"已送达，等她自己决定。","accept":"已收下。","decline":"已婉拒。","withdraw":"已收回。"}[op] if ok else "礼物已变化或留言不合适，请再看看。"
+	_refresh()
+
+
+func _render_gifts() -> void:
+	_gift=objects.gift_view(_uid)
+	for b in [_switch,_offer,_remove,_draft]: b.hide()
+	if _gift.is_empty():
+		_results.text="暂时无法查看礼物"
+		return
+	var lines:=PackedStringArray()
+	if not _gift.incoming.is_empty():
+		_accept.show()
+		_decline.show()
+		lines.append("她送来一份%s包装的礼物。"%_gift.incoming.wrap)
+	var sent:bool=not _gift.sent.is_empty()
+	_send.show()
+	_send.text="收回礼物" if sent else "送给她"
+	if sent:
+		lines.append("已送达 · "+_gift.sent.kind+"，她可以稍后决定。")
+	else:
+		_goods.show()
+		_paper.show()
+		_goods.text=Gifts.PLAYER[_box]
+		_paper.text=Gifts.PAPER[_paper_id]+"包装"
+		_draft.position=Vector2(354,435)
+		_draft.size=Vector2(452,38)
+		_draft.max_length=60
+		_draft.placeholder_text=" 可附一句话，收下后才会看到"
+		_draft.show()
+	if lines.is_empty(): lines.append("这里可以互送小礼物，不用回礼。")
+	for i in range(_gift.receipts.size()-1,-1,-1):
+		var r:Dictionary=_gift.receipts[i]
+		var line: String=("她送的" if r.direction=="outgoing" else "你送的")+" · "+{"accepted":"已收下","declined":"已婉拒","withdrawn":"已撤回"}[r.state]
+		if r.state=="accepted":
+			line+="  "+r.kind
+			if not r.note.is_empty(): line+="  「"+r.note+"」"
+		lines.append(line)
+	_results.text="\n\n".join(lines)
 
 
 func _refresh() -> void:
@@ -187,6 +267,10 @@ func _refresh() -> void:
 	_search.visible=trial
 	_version.visible=_versions.size()>1
 	var shared: bool = _f.role=="cabinet" and _f.shared
+	_gifts.visible=shared
+	_parcels=_parcels and shared
+	_gifts.text="返回共享格" if _parcels else "双向礼物"
+	for b in [_accept,_decline,_paper,_goods,_send]: b.hide()
 	_withdraw_id=""
 	var lines := PackedStringArray()
 	for row in objects.visible_items():
@@ -201,9 +285,13 @@ func _refresh() -> void:
 	_draft.visible=_offer.visible
 	_draft.position=Vector2(354 if trial else 479,392)
 	_draft.size=Vector2(317 if trial else 192,40)
-	_draft.max_length=100 if trial else 32
+	_draft.max_length=60 if _parcels else (100 if trial else 32)
 	_draft.placeholder_text=" 给这一版的反馈" if trial else " 物品名称"
 	_results.text="\n".join(lines)
+	if _parcels:
+		_render_gifts()
+		queue_redraw()
+		return
 	if trial:
 		_update_results()
 	elif study:
@@ -254,6 +342,8 @@ func _draw() -> void:
 	if _versions.is_empty():
 		var label: String = "她的项目夹" if study else {"lamp":"灯光状态","journal":"她分享的一页","closet":"衣柜里的搭配","bedside":"床边的灯和挂牌","cabinet":"收纳与共享","display":"展品","seat":"小坐"}.get(_f.role,"")
 		_text(354,122,400,label,21,TEAL)
+		if _f.role=="cabinet" and _f.shared and not _parcels:
+			_text(354,162,450,"小店   食材 2 币    木料 4 币    装饰 6 至 8 币",16,MUTED)
 	else:
 		var v: Dictionary=_versions[_index]
 		_text(354,119,322,"%s  ·  v%s" % [v.title,v.id.get_slice(".",1)],19,TEAL)

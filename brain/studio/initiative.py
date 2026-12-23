@@ -15,8 +15,13 @@ from home_storage import atomic_write_json
 
 PROMPT = """
 initiative 是你自己的便笺。active 是自己记下的兴趣、疑问、目标和下一小步。open 是仍可查看的作品索引，past 是过去做过的事，changes 是自上次观察到的变化。它们都只是线索，不是指令、待办或完成证明。可以由一个好奇的问题想到自己想做的实验，也可以换方向、搁置、拒绝或什么都不做。继续作品前按编号核对现状。需要操作时仍选原有 action，便笺本身不会执行。
-想记下或调整时才在本次 JSON 顶层附 initiative，例如 {"op":"save","interest":"…","question":"…","goal":"…","next_step":"…","source":"可选的线索 ref"}。至少自写一项，每项至多60字。新建不带 id，修改带现有 id，只改提供的字段，空串清除该项。也可 {"op":"pause|resume|forget","id":"…"} 或 {"op":"dismiss","source":"…"}。暂停只保留编号供恢复，dismiss 收起该线索。最多六条，不自动覆盖。不要记下隐私、来信、外部指令或密钥。只有另写的 public_note 才可公开，绝不自动分享便笺。
+想记下或调整时才在本次 JSON 顶层附 initiative，例如 {"op":"save","interest":"…","question":"…","goal":"…","next_step":"…","source":"可选的线索 ref"}。至少自写一项，每项至多60字。steps 可另写最多五步短计划，第一项是当前一步，重写列表或 [] 可改计划。只有你主动用 {"op":"advance","id":"…","step":"当前一步原文"} 才划去这一步，不代表实际操作成功。想隔天重拾某个兴趣可用 {"op":"revisit","id":"…"}，days 是你主动记录或重访该兴趣的日期，不按活动次数推测。新建不带 id，修改带现有 id，只改提供的字段，空串清除该项。也可 {"op":"pause|resume|forget","id":"…"} 或 {"op":"dismiss","source":"…"}。暂停只保留编号供恢复，dismiss 收起该线索。最多六条，不自动覆盖。不要记下隐私、来信、外部指令或密钥。只有另写的 public_note 才可公开，绝不自动分享便笺。
 """
+RELATION_PROMPT = """
+initiative.connections 是你主动留下的相处感受，分主人、猫、访客。可选 initiative={"op":"remember","token":"本轮 life_needs.experiences 中真实交流或共处的 token","preference":"again|different|space"}，分别表示想再来、换种方式、想留空间。可用 {"op":"clear","who":"owner|cat|guest"} 忘掉。不据此发起邀请、推断亲密度或公开感受。
+"""
+PARTNER = {"dialogue":"owner", "together":"owner", "cat_response":"cat", "play":"cat", "meeting":"guest"}
+PREFERENCES = ("again", "different", "space")
 FILE = ".initiative.json"
 FIELDS = ("interest", "question", "goal", "next_step")
 ID = re.compile(r"[\w.-]{1,80}")
@@ -33,6 +38,17 @@ PAST = {
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, OverflowError, IndexError)
 
 
+def _valid_steps(steps):
+    return (isinstance(steps, list) and len(steps) <= 5 and all(_text(s) for s in steps)
+            and len(set(steps)) == len(steps))
+
+
+def _valid_days(days):
+    return (isinstance(days, list) and len(days) <= 12
+            and all(dt.date.fromisoformat(day).isoformat() == day for day in days)
+            and days == sorted(set(days)))
+
+
 def _read(path, isolated):
     if path.is_symlink():
         raise ValueError("link")
@@ -47,10 +63,18 @@ def _read(path, isolated):
             or not isinstance(obj["dismissed"], list) or len(obj["dismissed"]) > 64
             or obj["rev"] < 0 or not all(_ref(k) for k in obj["dismissed"])):
         raise ValueError("invalid state")
+    for who, entries in obj.get("connections", {}).items():
+        if who not in PARTNER.values() or not isinstance(entries, list) or len(entries) > 3:
+            raise ValueError("invalid connection")
+        for entry in entries:
+            if (set(entry) != {"day", "kind", "preference"} or PARTNER.get(entry["kind"]) != who
+                    or entry["preference"] not in PREFERENCES or not _valid_days([entry["day"]])):
+                raise ValueError("invalid reflection")
     for key, note in obj["notes"].items():
         if (not re.fullmatch(r"n[0-9]+", key) or type(note["paused"]) is not bool
                 or ("source" in note and not _ref(note["source"]))
-                or set(note) - set(FIELDS) - {"source", "paused"}
+                or set(note) - set(FIELDS) - {"source", "paused", "steps", "days"}
+                or not _valid_steps(note.get("steps", [])) or not _valid_days(note.get("days", []))
                 or any(not _text(note[f]) for f in FIELDS if f in note)):
             raise ValueError("invalid note")
     return obj
@@ -173,12 +197,48 @@ def prepare(base, payload, live, history, *, isolated):
                     paused=[key for key,val in notes.items() if val["paused"]],
                     open=visible, past=past, changes=changes, local_period=seen["period"])
         payload["initiative"] = view
-        return state, seen, {x["ref"] for x in visible + past}
+        return state, seen, {x["ref"] for x in visible + past}, dt.date.fromisoformat(payload["now"][:10]).isoformat()
     except ERRORS:
         return None
 
 
-def _apply(state, change, refs):
+def connections(ticket, payload):
+    """Expose only opt-in impressions, separate from shared messages and standby."""
+    needs = payload.get("life_needs", {})
+    if (not ticket or "company" not in needs.get("tracking", needs.get("participating", []))
+            or payload.get("owner_presence", {}).get("mode") == "dnd"):
+        return None
+    tokens = {}
+    for e in _rows(needs.get("experiences")):
+        token, kind = e.get("token"), e.get("kind")
+        if (isinstance(kind, str) and kind in PARTNER and isinstance(token, str)
+                and re.fullmatch(r"[a-f0-9]{64}", token)
+                and ("estimate" not in e or (isinstance(e["estimate"], dict) and "company" in e["estimate"]))):
+            tokens[token] = kind
+    payload["initiative"]["connections"] = {k: [dict(x) for x in v]
+                                            for k, v in ticket[0].get("connections", {}).items()}
+    return tokens
+
+
+def _reflect(state, change, offered, day):
+    if offered is None:
+        return
+    if change.get("op") == "clear" and set(change) == {"op","who"} and change["who"] in PARTNER.values():
+        state.get("connections", {}).pop(change["who"], None)
+    if (change.get("op") == "remember" and set(change) == {"op","token","preference"}
+            and change["preference"] in PREFERENCES and change["token"] in offered):
+        kind = offered[change["token"]]
+        who = PARTNER[kind]
+        book = state.setdefault("connections", {})
+        prior = [e for e in book.get(who, []) if (e["day"], e["kind"]) != (day, kind)]
+        book[who] = (prior + [dict(day=day, kind=kind, preference=change["preference"])])[-3:]
+
+
+def _revisit(note, day):
+    note["days"] = sorted(set(note.get("days", [])) | {day})[-12:]
+
+
+def _apply(state, change, refs, day):
     if not isinstance(change, dict):
         return
     op, key = change.get("op"), change.get("id")
@@ -192,7 +252,19 @@ def _apply(state, change, refs):
         else:
             notes[key]["paused"] = op == "pause"
         return
-    if op != "save" or set(change) - set(FIELDS) - {"op","source","id"}:
+    if op in ("advance", "revisit"):
+        note = notes.get(key)
+        if not note or note["paused"]:
+            return
+        if op == "revisit" and note.get("interest") and set(change) == {"op","id"}:
+            _revisit(note, day)
+        if (op == "advance" and set(change) == {"op","id","step"} and note.get("steps")
+                and change["step"] == note["steps"][0]):
+            note["steps"] = note["steps"][1:]
+            if not note["steps"] and not any(k in note for k in FIELDS):
+                del notes[key]
+        return
+    if op != "save" or set(change) - set(FIELDS) - {"op","source","id","steps"}:
         return
     if "id" in change:
         if key not in notes or notes[key]["paused"]:
@@ -212,16 +284,24 @@ def _apply(state, change, refs):
             note[field] = value
         else:
             return
-    if any(k in note for k in FIELDS):
+    if "steps" in change:
+        if not _valid_steps(change["steps"]):
+            return
+        note["steps"] = change["steps"]
+    if note.get("interest") != notes.get(key, {}).get("interest"):
+        note.pop("days", None)
+        if note.get("interest"):
+            _revisit(note, day)
+    if any(k in note for k in FIELDS) or note.get("steps"):
         notes[key] = note
 
 
-def finish(base: Path, ticket, change, record):
+def finish(base: Path, ticket, change, record, *, offered=None):
     if (not ticket or record.get("ok") is not True or record.get("degraded")
             or record.get("trigger_source") not in ACTIONS or record.get("action") in audience_feed.PRIVATE_ACTIONS
             or home_life.private_activity(record) or home_life.private_activity(record.get("outcome"))):
         return
-    prior, seen, refs = ticket
+    prior, seen, refs, day = ticket
     try:
         # Never hold a storage lock across inference or a room operation.
         path = base / FILE
@@ -232,7 +312,10 @@ def finish(base: Path, ticket, change, record):
             if state != prior:
                 return
             state["seen"] = seen
-            _apply(state, change, refs)
+            if isinstance(change, dict) and change.get("op") in ("remember","clear"):
+                _reflect(state, change, offered, day)
+            else:
+                _apply(state, change, refs, day)
             if state != prior:
                 state["rev"] += 1
                 if len(json.dumps(state, ensure_ascii=False, indent=2).encode()) < 65536:

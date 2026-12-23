@@ -20,6 +20,19 @@ class AudiencePrivacyAndFeedTest(unittest.TestCase):
         self.ws = self.base / "mac_ws"
         self.ws.mkdir(parents=True, exist_ok=True)
 
+    def test_desktop_toggle_does_not_promote_a_delayed_old_card(self):
+        current = audience_feed.set_privacy_veil(False, self.base)
+        old = dict(current, veil_epoch=0, decision_id="private", mind_decision_id="private",
+                   mind_card={"intent": "stale"}, mind_expires_at="2099-12-22T20:30:00",
+                   preview_card={"title": "stale"}, tool_expires_at="2099-12-22T20:30:00")
+        (self.base / "audience_live.json").write_text(json.dumps(old), encoding="utf-8")
+        seen = audience_feed.load_audience_feed(self.base)
+        self.assertEqual(seen["veil_epoch"], current["veil_epoch"])
+        self.assertEqual(seen["mind_card"], {})
+        self.assertEqual(seen["preview_card"], {})
+        self.assertEqual(seen["decision_id"], "")
+        self.assertNotIn("stale", json.dumps(seen))
+
     def test_synthetic_leak_markers_and_private_actions_never_enter_feed(self):
         # 1) Private actions MUST NOT emit anything to audience_live.json
         for priv_act in ("qq_check_messages", "qq_send_owner", "chat_owner", "mac_app_operate"):

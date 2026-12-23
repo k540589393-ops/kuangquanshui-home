@@ -1,12 +1,11 @@
 """工作室专用的草稿、决定和最近经历。"""
 from __future__ import annotations
 
-from collections import deque
 import json
 import os
 from pathlib import Path
 
-from home_storage import atomic_write_json
+from home_storage import atomic_write_json, recent_jsonl
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
@@ -20,17 +19,7 @@ def append_jsonl(path: Path, obj: dict) -> None:
 
 
 def read_jsonl(path: Path, limit: int = 12) -> list[dict]:
-    if not path.exists():
-        return []
-    with path.open(encoding="utf-8") as stream:
-        lines = deque((line for line in stream if line.strip()), maxlen=limit)
-    out = []
-    for line in lines:
-        try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
-            pass
-    return out
+    return recent_jsonl(path, limit)
 
 
 def load_active_project(data_dir: Path | None = None) -> dict:

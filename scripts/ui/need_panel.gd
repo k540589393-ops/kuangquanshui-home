@@ -6,6 +6,8 @@ const INK := Color("#214350")
 const MUTED := Color("#55747e")
 const TEAL := Color("#15837a")
 const OFF := "未启用"
+const PHRASES := {"satiety":["很饿","有些饿","饱足"],"energy":["疲惫","有点累","有精神"],
+	"cleanliness":["不适","不太清爽","清爽"],"fun":["兴致低","平常","兴致好"],"company":["偏低","平常","充足"]}
 const CELL := Vector2(112, 52)
 const COLORS := {"satiety":"#d78130","energy":"#18966c","cleanliness":"#318dcc","fun":"#9065cf","company":"#de6474"}
 # Nine-pixel icons for toast, energy, water, a gamepad and a heart.
@@ -195,11 +197,13 @@ func _read_values() -> Dictionary:
 			return {}
 	# Match the canonical policy saved by studio.needs, independent of input order.
 	var canonical := LABELS.keys().filter(func(key): return key in allowed)
-	var state := _read_file(DirAccess.open("res://data/.needs"), "state.json")
+	var mode=policy.get("mode","optional")
+	if mode not in ["optional","living"]: return {}
+	var state := _read_file(DirAccess.open("res://data/.needs"), "living.json" if mode=="living" else "state.json")
 	var saved = state.get("policy")
 	if (not _number(state.get("version")) or state.version != 1
 			or not state.get("isolated") is bool or state.isolated
-			or not saved is Dictionary or not _number(saved.get("revision")) or saved.revision != revision
+			or not saved is Dictionary or saved.get("mode","optional")!=mode or not _number(saved.get("revision")) or saved.revision != revision
 			or not saved.get("allowed") is Array or saved.allowed != canonical
 			or not state.get("enabled") is Array or not state.get("values") is Dictionary):
 		return {}
@@ -213,7 +217,7 @@ func _read_values() -> Dictionary:
 				result[key] = OFF
 			continue
 		var value = state.values.get(key)
-		if key in ["fun", "company"] and not state.values.has(key):
+		if mode=="optional" and key in ["fun", "company"] and not state.values.has(key):
 			result[key] = null
 		elif _number(value) and value >= 0 and value <= 100:
 			result[key] = roundi(value)
@@ -227,18 +231,18 @@ func _draw() -> void:
 	if pinned:
 		_draw_strip()
 		return
-	draw_string(_font, Vector2(18, 28), "当前感受", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
+	draw_string(_font, Vector2(18, 28), "生活状态", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
 	draw_string(_font, Vector2(110, 27), "仅本机  ·  N 收起", HORIZONTAL_ALIGNMENT_RIGHT, 162, 12, MUTED)
 	var y := 58
 	for key in _values:
 		draw_string(_font, Vector2(18, y), LABELS[key], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, INK)
 		var value = _values[key]
-		var label := "未自评" if value == null else "%d / 100" % value
-		draw_string(_font, Vector2(202, y), label, HORIZONTAL_ALIGNMENT_RIGHT, 70, 13, MUTED)
+		var label := "未自评" if value == null else "%s  %d" % [PHRASES[key][0 if value<30 else 1 if value<60 else 2],value]
+		draw_string(_font, Vector2(180, y), label, HORIZONTAL_ALIGNMENT_RIGHT, 94, 13, MUTED)
 		if value != null:
-			draw_line(Vector2(68, y - 5), Vector2(198, y - 5), Color("#dcece9"), 6, true)
+			draw_line(Vector2(68, y - 5), Vector2(172, y - 5), Color("#dcece9"), 6, true)
 			if value > 0:
-				draw_line(Vector2(68, y - 5), Vector2(68 + 1.3 * value, y - 5), TEAL, 6, true)
+				draw_line(Vector2(68, y - 5), Vector2(68 + 1.04 * value, y - 5), Color(COLORS[key]), 6, true)
 		y += 30
 
 

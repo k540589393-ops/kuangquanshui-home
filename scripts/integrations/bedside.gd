@@ -119,8 +119,8 @@ static func change(home,data:Dictionary,f:Dictionary,o:Dictionary) -> bool:
 		if not title is String or title.strip_edges().is_empty() or title.length()>20 or looks.size()>=24: return false
 		if o.get("style_rev")!=state.rev: return false
 		for entry in looks.values():
-			if entry.uid==f.uid and entry.person==state.person and entry.outfit==state.outfit: return false
-		looks[_id()]={"name":title.strip_edges(),"uid":f.uid,"person":state.person,"outfit":state.outfit}
+			if entry.uid==f.uid and entry.person==state.person and entry.outfit==state.outfit and entry.get("pieces",home.appearance.DEFAULTS)==state.pieces: return false
+		looks[_id()]={"name":title.strip_edges(),"uid":f.uid,"person":state.person,"outfit":state.outfit,"pieces":state.pieces.duplicate()}
 		return true
 	if o.op=="drop_look" and looks.get(o.get("token"),{}).get("uid")==f.uid:
 		looks.erase(o.token)
@@ -135,8 +135,13 @@ static func wear(home,data:Dictionary,f:Dictionary,o:Dictionary) -> Dictionary:
 	var entry:Dictionary=data.looks.get(o.get("token"),{})
 	if entry.get("uid")!=f.uid or not home.appearance.available(): return {}
 	var state:Dictionary=home.appearance.snapshot()
-	if state.rev!=o.get("style_rev") or (state.person==entry.person and state.outfit==entry.outfit): return {}
+	if state.rev!=o.get("style_rev") or (state.person==entry.person and state.outfit==entry.outfit and state.pieces==entry.get("pieces",home.appearance.DEFAULTS)): return {}
 	var order:={"action":"apply","rev":state.rev,"changes":{"person":entry.person,"outfit":entry.outfit}}
+	var pieces=entry.get("pieces",home.appearance.DEFAULTS)
+	if not pieces is Dictionary or pieces.size()!=home.appearance.PIECES.size(): return {}
+	for key in home.appearance.PIECES:
+		if not home.appearance.PIECES[key].has(pieces.get(key)): return {}
+		order.changes[key]=pieces[key]
 	if not home.appearance.submit("resident",order,true).get("ok"): return {}
 	return {"wear":order}
 

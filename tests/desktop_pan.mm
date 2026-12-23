@@ -37,5 +37,11 @@ int main() {
     cancel_desktop_drags();
     assert(!orbit.active() && !gesture.active() && orbit.poll() == 0);
     assert(g_pending_desktop_click.load() == -1);
+    CGRect visible = CGRectMake(-1600,-880,1600,800);
+    assert(packed_edge(CGRectMake(-1200,-480,800,300),visible)==((2500LL<<32)|(7500LL<<16)|5000));
+    assert(packed_edge(CGRectMake(-1800,-480,600,400),visible)==((2500LL<<16)|5000));
+    assert(packed_edge(visible,visible)==0);
+    assert(packed_edge(CGRectMake(200,300,800,500),visible)==0);
+    assert(poll_desktop_input(&edge_source)==0);
     puts("NATIVE_OK");
 }

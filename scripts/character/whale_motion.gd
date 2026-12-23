@@ -180,7 +180,7 @@ func pose(a, delta: float, travelled: float, yaw_delta: float) -> void:
 			_shins[i] = 0.0
 			_ankles[i] = Quaternion.IDENTITY
 			var hip: Node3D = a._left_leg if i==0 else a._right_leg
-			if a._reading_seat or a.painting_low or a._current_pose in ["lounge_sit","tea_sip"]:
+			if a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a.painting_low or a._current_pose in ["lounge_sit","tea_sip"]:
 				var fold := clampf(-hip.rotation.x,0,1.14)
 				_shins[i] = fold*0.88
 				_ankles[i] = Quaternion(Vector3.RIGHT,fold*0.12)
@@ -212,7 +212,7 @@ func pose(a, delta: float, travelled: float, yaw_delta: float) -> void:
 func _bell_pose(a, free: bool) -> void:
 	var low := clampf(-a._body_root.position.y,0.0,0.39)
 	var tuck := clampf((low-0.035)/0.32,0.0,1.0)
-	var seat: bool = a._reading_seat or a._current_pose in ["lounge_sit","tea_sip"]
+	var seat: bool = a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a._current_pose in ["lounge_sit","tea_sip"]
 	var focus: bool = not free and a._current_pose in ["cook","plate_food","split_food","wash_hands",
 		"wash_food","paint","eat","computer_type","computer_mouse","work","pet_cat",
 		"cat_play","cat_feed","inspect_low","tea_sip"]
@@ -244,7 +244,8 @@ func _bell_pose(a, free: bool) -> void:
 	var gather := 0.78*tuck - lift.y*2.0 if not seat else 0.42
 	coat.set_bone_pose_scale(2,Vector3(1.0,1.0-gather,1.0))
 	if seat:
-		coat.set_bone_pose_rotation(2,Quaternion(Vector3.RIGHT,-0.75))
+		var fold:float=clampf(-a._left_leg.rotation.x,0.,1.) if a.bed_motion.bound() else 1.
+		coat.set_bone_pose_rotation(2,Quaternion(Vector3.RIGHT,-.75*fold))
 	for i in 2:
 		var side := float(2*i-1)
 		var arm: Node3D = a._left_arm if i==0 else a._right_arm

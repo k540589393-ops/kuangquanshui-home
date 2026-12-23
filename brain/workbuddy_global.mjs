@@ -6,10 +6,12 @@ import { once } from 'node:events'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const MODEL = 'deepseek-v4.1-flash'
+const FREE = 'deepseek-v4.1-flash'
+const PAID = 'deepseek-v4.1-flash-sg'
 const ENDPOINT = 'https://www.workbuddy.ai/v2/chat/completions'
 
-export async function throughGlobal(engine, payload) {
+export async function throughGlobal(engine, payload, modelId = FREE) {
+  if (modelId !== FREE && modelId !== PAID) throw new Error('Invalid WorkBuddy model')
   const key = randomUUID()
   let used = false
   let upstream = false
@@ -24,14 +26,14 @@ export async function throughGlobal(engine, payload) {
       req.setEncoding('utf8')
       for await (const chunk of req) body += chunk
       const { model, messages } = JSON.parse(body)
-      if (model !== MODEL || messages.length !== 2 ||
+      if (model !== modelId || messages.length !== 2 ||
           messages[0].role !== 'system' || messages[1].role !== 'user') return deny()
       const content = await engine.callWorkBuddy({
         system: messages[0].content, user: messages[1].content,
       }, {
         home: join(homedir(), '.dsh'),
         fetch: async (url, init) => {
-          if (upstream || url !== ENDPOINT || JSON.parse(init.body).model !== MODEL)
+          if (upstream || url !== ENDPOINT || JSON.parse(init.body).model !== modelId)
             throw new Error('WorkBuddy route mismatch')
           upstream = true
           const reply = await fetch(url, { ...init, redirect: 'error' })
@@ -54,8 +56,8 @@ export async function throughGlobal(engine, payload) {
     }
   })
   const options = {
-    PERSONA_PROVIDER: 'http', WORKBUDDY_REGION: 'global', WORKBUDDY_MODEL: MODEL,
-    LLM_API_KEY: key, LLM_MODEL: MODEL,
+    PERSONA_PROVIDER: 'http', WORKBUDDY_REGION: 'global', WORKBUDDY_MODEL: modelId,
+    LLM_API_KEY: key, LLM_MODEL: modelId,
   }
   const saved = { ...process.env }
   try {

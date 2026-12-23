@@ -6,7 +6,7 @@ from pathlib import Path
 import dialogue_projects
 import mac_workspace
 
-from .context import ActionContext, ActionResult
+from .context import ActionContext, ActionResult, with_predecessor
 
 
 def lab_git(ctx: ActionContext, plan: dict) -> ActionResult:
@@ -23,13 +23,6 @@ def lab_git(ctx: ActionContext, plan: dict) -> ActionResult:
         "room_receipt": mv_res,
     }
     return ActionResult(outcome, target_item="computer" if res.get("ok") else "")
-
-
-def _with_predecessor(preview, plan):
-    prior = plan.get("revises")
-    if preview and isinstance(prior, dict) and prior.get("preview_id") and prior.get("source_sha256"):
-        return dict(preview, revises={k: str(prior[k]) for k in ("preview_id", "source_sha256")})
-    return preview
 
 
 def preview_world(ctx: ActionContext, plan: dict) -> ActionResult:
@@ -75,7 +68,7 @@ def preview_world(ctx: ActionContext, plan: dict) -> ActionResult:
         data_dir=ctx.base_dir,
         root=ctx.ws_root,
     )
-    prev = _with_predecessor(res.get("preview", {}), plan)
+    prev = with_predecessor(res.get("preview", {}), plan)
     pid = str(prev.get("preview_id", ""))
     ok_mv, mv_res = ctx.send_room_move("computer", ctx.thought or f"🧪 可视化预览验证 {pid}", interaction_mode="computer_mouse") if res.get("ok") else (None, {"skipped": True})
     outcome = {
@@ -119,7 +112,7 @@ def blender_model(ctx: ActionContext, plan: dict) -> ActionResult:
         "ok": bool(res.get("ok")), "approach_ok": ok_mv,
         "execution_status": res.get("execution_status", "blender_build_failed"),
         "source_sha256": res.get("source_sha256", ""),
-        "preview": _with_predecessor((res.get("preview") or {}).get("preview", {}), plan),
+        "preview": with_predecessor((res.get("preview") or {}).get("preview", {}), plan),
         "glb_rel": res.get("glb_rel", ""),
         "blender": res,
         "room_receipt": mv_res,

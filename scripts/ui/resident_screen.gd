@@ -98,7 +98,7 @@ func _install(boot:bool) -> void:
 	home.life_sidebar.hide()
 	home.life_bubble.clear()
 	if not boot:
-		for panel in [home.kitchen_panel,home.appearance_panel,home.lounge_panel,home.workshop_panel,home.art_panel,home.foyer_panel,home.goal_panel,home.api_panel]:
+		for panel in [home.kitchen_panel,home.appearance_panel,home.lounge_panel,home.workshop_panel,home.art_panel,home.foyer_panel,home.goal_panel,home.company_panel,home.api_panel]:
 			if panel.visible: panel.dismiss()
 	if not closed: _reveal(_generation)
 

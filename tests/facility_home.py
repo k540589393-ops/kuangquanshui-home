@@ -63,6 +63,8 @@ def setup(root, ui, keyword):
             assert "facilities" in payload and keyword in prompt
             visible.update(payload.get("facilities", {}))
             visible["_kitchen"] = payload.get("kitchen", {})
+            visible["_postcard"] = payload.get("postcard", {})
+            visible["_share"] = payload.get("work_share", {})
             visible["_workshop"] = payload.get("workshop", {})
             visible["_screen"] = payload.get("observation", {})
             return dict(plan)

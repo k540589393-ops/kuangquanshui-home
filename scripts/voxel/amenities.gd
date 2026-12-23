@@ -43,6 +43,8 @@ static func build(kind: String, state: Dictionary, style: Dictionary = {}) -> No
 		"dining_table": _table(vb, active and kitchen.get("eating", false), kitchen.get("guest", {}))
 		"shower": _shower(vb, active)
 	var result := Finish.new(style).mesh(vb, kind.to_pascal_case())
+	if kind == "washbasin":
+		for part in result.get_children(): part.scale.z=.405
 	if kind == "stove":
 		if kitchen.get("basket", false):
 			var basket := VoxelMeshBuilder.new(0.05)

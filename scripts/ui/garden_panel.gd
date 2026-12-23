@@ -133,7 +133,12 @@ func _draw() -> void:
 		var color:=TEAL if i<=phase else Color("#ACCBBF")
 		draw_style_box(panel._style(color,5),Rect2(48+72*i,233,62,10))
 		_text(45+72*i,270,66,Garden.PHASE[i],16,TEAL if i<=phase else SOFT,true)
-	_text(47,324,356,"留给她的园艺用品",19,TEAL)
+	var device:Dictionary=panel.objects._state.get("dripper",{})
+	if device.get("uid")==uid and device.phase in ["installed","enabled","fault"]:
+		var status:String={"installed":"已关闭","enabled":"已开启","fault":"已断开"}[device.phase]
+		_text(47,324,356,"滴灌%s · 余水 %d 小时 · 已浇 %d 次"%[status,ceili(device.water/3600.),device.count],16,TEAL)
+	else:
+		_text(47,324,356,"留给她的园艺用品",19,TEAL)
 	_text(47,356,356,"她也可以用家里的清水和基础种子。",16,SOFT)
 	_text(47,478,356,note,17,TEAL)
 	_text(469,121,330,"她分享的花照",19,TEAL)

@@ -422,7 +422,7 @@ def model_choice(options, recent, state=None):
 def ask_persona(context, task="choice"):
     from studio import primary
     node = plistlib.loads(PLIST.read_bytes())["ProgramArguments"][0]
-    route = ["--studio-global"] if primary.enabled(Path(__file__).resolve().parents[1] / "data") else []
+    route = primary.auxiliary_route(Path(__file__).resolve().parents[1] / "data")
     proc = subprocess.run(
         [node, str(Path(__file__).with_name("room_choice.mjs")), task, *route],
         input=json.dumps(context),

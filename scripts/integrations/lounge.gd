@@ -120,6 +120,10 @@ func _save(next: Dictionary) -> Dictionary:
 	return {"ok":true}
 
 
+func together() -> bool:
+	return available() and Dining._shared(_state)
+
+
 func snapshot() -> Dictionary:
 	return _view(false)
 

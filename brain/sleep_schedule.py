@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from home_storage import atomic_write_json
+from home_storage import atomic_write_json, recent_jsonl
 
 SCHEDULE_FILENAME = ".sleep_schedule.json"
 MIN_SLEEP_MINUTES = 5.0
@@ -107,18 +107,9 @@ def _snapshot_env_versions(live_state: dict) -> dict[str, int | str | None]:
 
 def _latest_owner_dialogue_ts(base_dir: Path) -> str:
     p = base_dir / "dialogue.jsonl"
-    if not p.exists():
-        return ""
     latest = ""
     try:
-        for line in p.read_text(encoding="utf-8").splitlines()[-40:]:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                row = json.loads(line)
-            except ValueError:
-                continue
+        for row in recent_jsonl(p, 40, count_blank=True):
             if isinstance(row, dict) and str(row.get("sender", "")).lower() in ("owner", "user", "visitor"):
                 ts = str(row.get("timestamp", ""))
                 if ts > latest:

@@ -631,8 +631,17 @@ obj.data.materials.append(mat)
         rd = scene_drafts.read_scene_draft("water_bottle", self.base)
         self.assertTrue(rd["ok"] and "box(5,0,5,9,5,9" in rd["code"])
 
-        mprev = scene_drafts.preview_draft_model_only("water_bottle", data_dir=self.base, root=self.ws)
-        self.assertTrue(mprev["ok"], mprev)
+        prior = {"preview_id":"draft_earlier", "source_sha256":"a"*16}
+        observed = studio.step(
+            apply_to_room=False, data_dir=self.base, workspace_root=self.ws,
+            llm_callable=lambda *_: {"action":"scene_draft_tool", "op":"preview_model",
+                                    "draft_id":"water_bottle", "project_id":"ceramics", "revises":prior},
+            trigger="isolated_draft_preview",
+        )
+        mprev = observed["outcome"]
+        self.assertTrue(observed["ok"] and mprev["ok"], mprev)
+        self.assertEqual(mprev["preview"]["revises"], prior)
+        self.assertEqual(observed["project_id"], "ceramics")
         self.assertEqual(mprev["preview"]["stage_report"]["voxels_rendered"], 150)
         # model_only preview MUST NOT bypass room placement gate on deploy!
         rej_dep = dev_lab.deploy_preview_to_world("draft_water_bottle", expected_sha256=mprev["preview"]["source_sha256"], data_dir=self.base, root=self.ws, sync_room=False)

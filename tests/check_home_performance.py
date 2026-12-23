@@ -24,6 +24,10 @@ func snapshot() -> Dictionary:
     }
 
 func run():
+    var soak := "--headless-soak" in OS.get_cmdline_user_args()
+    if soak:
+        assert(DisplayServer.get_name() == "headless")
+        Engine.max_fps = 10
     var main = load("res://scenes/Main.tscn").instantiate()
     var started := Time.get_ticks_usec()
     root.add_child(main)
@@ -58,11 +62,20 @@ func run():
     var peak := snapshot()
     var refresh := []
     var steady := {}
+    var last_checkpoint := 0
     var next := 3000
     while Time.get_ticks_msec()-start < int(args[0])*1000:
         var elapsed := Time.get_ticks_msec()-start
         if elapsed >= next:
             var sample := snapshot()
+            if soak:
+                if main.data_bridge._scheduled or main.http_bridge._server.is_listening() or sample.orphans > report.start.orphans:
+                    print("Unexpected listener, brain, or orphan in soak: ", sample)
+                    quit(1)
+                    return
+                if elapsed - last_checkpoint >= 300000:
+                    last_checkpoint = elapsed
+                    print("CHECKPOINT ", elapsed, " ", main._visual_style, " ", JSON.stringify(sample))
             if refresh.size() >= 2:
                 var mode: String = main._visual_style
                 if steady.has(mode):
@@ -104,15 +117,16 @@ func run():
     report.refresh_median_us = (refresh[refresh.size()/2]+refresh[(refresh.size()-1)/2])*0.5
     report.elapsed_ms = Time.get_ticks_msec()-start
     print("REPORT ", JSON.stringify(report))
-    assert(report.start.calls > 0 and report.start.primitives > 0)
+    if not soak:
+        assert(report.start.calls > 0 and report.start.primitives > 0)
     assert(report.end.orphans <= report.start.orphans and not main.data_bridge._scheduled)
     assert(report.end.nodes <= report.start.nodes + 20)
-    print("PERF_OK")
+    print("SOAK_OK" if soak else "PERF_OK")
     quit()
 """
 
 
-def check(root, seconds, shot, styles):
+def check(root, seconds, shot, styles, soak=False):
     _, env, *_ = setup(root, "", "")
     for path, old, new in (
         ("scripts/main.gd", "http_bridge.start_server()", "pass # offline"),
@@ -124,6 +138,8 @@ def check(root, seconds, shot, styles):
     (root / "probe.gd").write_text(PROBE)
     cmd = ["godot", "--resolution", "1280x800", "--position", "-3000,-3000",
            "--script", "res://probe.gd", "--", str(seconds)]
+    if soak:
+        cmd = ["godot", "--headless", "--script", "res://probe.gd", "--", str(seconds), "--headless-soak"]
     if styles:
         cmd.append("--styles")
     if shot:
@@ -135,7 +151,8 @@ def check(root, seconds, shot, styles):
         raise
     output = proc.stdout + proc.stderr
     print(output, flush=True)
-    assert not proc.returncode and "PERF_OK" in output and "ERROR:" not in output
+    expected = "SOAK_OK" if soak else "PERF_OK"
+    assert not proc.returncode and expected in output and "ERROR:" not in output
     if shot:
         Path(shot).write_bytes((root / "probe.png").read_bytes())
 
@@ -145,8 +162,12 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=int, default=15)
     parser.add_argument("--shot")
     parser.add_argument("--styles", action="store_true")
+    parser.add_argument("--headless-soak", action="store_true",
+                        help="Low-rate offline lifecycle check, excludes renderer performance")
     args = parser.parse_args()
+    if args.headless_soak and args.shot:
+        parser.error("--shot requires rendering")
     if args.seconds < 5:
         parser.error("--seconds must be at least 5")
     with tempfile.TemporaryDirectory() as tmp:
-        check(Path(tmp), args.seconds, args.shot, args.styles)
+        check(Path(tmp), args.seconds, args.shot, args.styles, args.headless_soak)

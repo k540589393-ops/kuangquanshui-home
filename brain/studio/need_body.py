@@ -110,6 +110,9 @@ def remember_use(state, record):
             or receipt.get("decision_id") != did
             or receipt.get("item_id") != obj or receipt.get("active_room_id") != rid):
         return
+    if (kind=="dining_table" and state.get("policy",{}).get("mode")=="living"
+            and receipt.get("meal_managed") is not True):
+        return
     state["pending"][did] = dict(room_id=rid, object_id=obj, item=kind, target=target,
                                 requested=action, actual=action, since=record["timestamp"])
     if kind == "dining_table" and receipt.get("meal_managed") is True:

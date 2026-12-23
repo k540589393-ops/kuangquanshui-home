@@ -39,6 +39,8 @@ var _buttons := {}
 var _status: Label
 var _editor := Control.new()
 var _hint := Control.new()
+var _closet := Panel.new()
+var _fitting := false
 
 
 func _box(color: Color, edge: Color, radius := 10) -> StyleBoxFlat:
@@ -106,7 +108,7 @@ func _ready() -> void:
 	add_child(_sheet)
 	_sheet.size = CARD
 	_label(_sheet,"自由搭配",24,20,150,24,INK,true)
-	_label(_sheet,"矿泉水的家   /   外观册",149,23,192,13,SUB)
+	_button(_sheet,"closet","打开衣柜",_toggle_closet,200,18,137,36,16)
 	_button(_sheet,"close","×",dismiss,355,18,36,34,22)
 	_button(_sheet,"prev","‹",_scope.bind(-1),23,67,36,36,22)
 	_paint(_button(_sheet,"scope","",_scope.bind(1),65,67,181),SOFT,TEAL,SOFT)
@@ -138,6 +140,21 @@ func _ready() -> void:
 	for j in TINTS.size():
 		var swatch := _button(_editor,"ink"+str(j),"",_tint.bind(j),j%8*47,40+36*int(j/8),39,31)
 		swatch.tooltip_text = TINTS[j]
+	_closet.add_theme_stylebox_override("panel",_box(PAPER,PAPER))
+	_place(_closet,_sheet,16,60,382,497)
+	_label(_closet,"单件试穿",10,11,270,19,TEAL,true)
+	_label(_closet,"单独搭配，也能跟随原来的人物和服装",10,48,355,14,SUB)
+	var labels:=["发型","内搭","裙装","鞋子","鞋饰"]
+	for j in Looks.PIECES.size():
+		var part:String=Looks.PIECES.keys()[j]
+		var y:=96+56*j
+		_label(_closet,labels[j],12,y+6,62,17,INK,true)
+		_button(_closet,part+"-","‹",_piece.bind(part,-1),77,y,38,43,22)
+		_button(_closet,part,"",_piece.bind(part,1),121,y,198,43,17)
+		_button(_closet,part+"+","›",_piece.bind(part,1),326,y,38,43,22)
+	_label(_closet,"搭配灵感",12,380,290,15,SUB,true)
+	_button(_closet,"lilac","浅紫与海沫",_ensemble.bind(true),10,422,170,46,17)
+	_button(_closet,"original","跟随原款",_ensemble.bind(false),190,422,174,46,17)
 	_status = _label(_sheet,"",24,559,368,13,SUB)
 	_button(_sheet,"undo","还原",_reset,23,599,92,42)
 	_button(_sheet,"portrait","看人物",_portrait,123,599,96,42)
@@ -157,6 +174,7 @@ func width_ratio() -> float:
 
 
 func present(model: Looks, room: String) -> void:
+	_fitting=false
 	_model = model
 	_base = model.snapshot()
 	_room = room if room in Looks.ROOMS else "main_room"
@@ -203,6 +221,24 @@ func _frame() -> void:
 
 func _portrait() -> void:
 	frame_requested.emit("@portrait")
+
+
+func _toggle_closet() -> void:
+	_fitting=not _fitting
+	_refresh()
+	if _fitting: _portrait()
+
+
+func _piece(key:String,delta:int) -> void:
+	var ids:Array=Looks.PIECES[key].keys()
+	_changes[key]=ids[posmod(ids.find(_changes.get(key,_base.pieces[key]))+delta,ids.size())]
+	_refresh()
+
+
+func _ensemble(lilac:bool) -> void:
+	for key in Looks.PIECES:
+		_changes[key]=Looks.PIECES[key].keys()[1 if lilac else 0]
+	_refresh()
 
 
 func _scope(delta: int) -> void:
@@ -294,6 +330,10 @@ func _palette() -> void:
 
 
 func _refresh() -> void:
+	_closet.visible=_fitting
+	_buttons.closet.text="返回外观册" if _fitting else "打开衣柜"
+	for part in Looks.PIECES:
+		_buttons[part].text=Looks.PIECES[part][_changes.get(part,_base.pieces[part])]
 	_buttons.scope.text = Looks.ROOMS.get(_room,"全部九间")
 	_buttons.focus.text = "看全屋" if _room == "*" else "看房间"
 	for key in NAMES:

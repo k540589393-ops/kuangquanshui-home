@@ -20,6 +20,7 @@ var _home
 var _font := SystemFont.new()
 var _notes: Array = []
 var _lounge_note := {}
+var _silenced := {}
 var _cat_bubble
 var _target := {}
 var _receipt := ""
@@ -65,15 +66,33 @@ func _lounge_notice(view: Dictionary) -> Dictionary:
 	return {}
 
 
+func silence_invitations() -> void:
+	for item in _notes+[_lounge_note]:
+		if item.has("id"):
+			_silenced[item.id] = true
+	_notes = []
+	_lounge_note = {}
+	if not _target.is_empty():
+		clear()
+
+
 func sync_lounge(view: Dictionary) -> void:
 	_lounge_note = _lounge_notice(view)
+	if _home.company.mode!="available":
+		silence_invitations()
+	elif _silenced.has(_lounge_note.get("id")):
+		_lounge_note = {}
 	if _target.get("route") == "lounge" and _target != _lounge_note:
 		clear()
 
 
 func sync_kitchen(view: Dictionary) -> void:
 	_notes = Content.notices(view)
-	if not _target.is_empty() and _target != _lounge_note and not _notes.has(_target):
+	if _home.company.mode!="available":
+		silence_invitations()
+	elif not _silenced.is_empty():
+		_notes = _notes.filter(func(item): return not _silenced.has(item.id))
+	if _target.get("route") not in ["art_request","share","postcard"] and not _target.is_empty() and _target != _lounge_note and not _notes.has(_target):
 		clear()
 
 
@@ -88,8 +107,9 @@ func feedback(order: Dictionary, gesture: String) -> void:
 
 
 func _allowed() -> bool:
+	if _home.doorstep.active(): return false
 	var visiting: bool = _home.kitchen_panel.visible or (_cat_bubble != null and _home.lounge_panel.visible)
-	if _home.workshop_panel.visible or _home.art_panel.visible or _home.goal_panel.visible or _home.api_panel.visible or _home.foyer_panel.visible or not enabled or not (_home._can_view_need_panel(true) or (visiting and _home._can_use_kitchen())):
+	if _home.workshop_panel.visible or _home.art_panel.visible or _home.company_panel.visible or _home.goal_panel.visible or _home.api_panel.visible or _home.foyer_panel.visible or not enabled or not (_home._can_view_need_panel(true) or (visiting and _home._can_use_kitchen())):
 		return false
 	var actor: VoxelCharacter = _home.character
 	return (actor.is_visible_in_tree() and not actor._silent_display and not _home.autonomy.is_silent()
@@ -97,6 +117,8 @@ func _allowed() -> bool:
 
 
 func clear() -> void:
+	if _home!=null and _target.get("route") in ["art_request","share"]:
+		_home.character.show_reference_frame(-1)
 	hide()
 	if _cat_bubble != null:
 		_cat_bubble.hide()
@@ -136,6 +158,18 @@ func activate(point: Vector2, wallpaper := false) -> bool:
 	if _target.is_empty() or wallpaper:
 		# Native wallpaper events are passive. Never focus a window on a Finder click.
 		_age = 0
+		return true
+	if _target.get("route")=="postcard":
+		if _target==_home.company.card_notice():
+			_home._side_action("贴纸")
+		return true
+	if _target.get("route")=="share":
+		if _target == _home.invitation.notice():
+			_home._toggle_art(true)
+		return true
+	if _target.get("route")=="art_request":
+		if _target == _home.art_studio.request_notice():
+			_home._toggle_art()
 		return true
 	if _home.autonomy.kitchen == null:
 		return true
@@ -202,13 +236,26 @@ func _process(delta: float) -> void:
 			if not words.is_empty():
 				speaking = true
 				label = ["look",words.left(80)]
-		if label.is_empty() and actor._current_pose != "sleep" and (_cat_bubble == null or not _home.lounge_panel.visible):
+		if label.is_empty() and _home.company.mode=="available" and actor._current_pose != "sleep" and (_cat_bubble == null or not _home.lounge_panel.visible):
 			notice = Content.current(_notes,Time.get_unix_time_from_system())
 			if not _lounge_note.is_empty() and Time.get_unix_time_from_system() < _lounge_note.until:
 				if notice.is_empty() or int(Time.get_unix_time_from_system()/9.0)%2 == 0:
 					notice = _lounge_note
 			if not notice.is_empty():
 				label = Content.caption(notice)
+			elif not actor._is_walking and actor._current_pose in ["idle","stand",""]:
+				notice = _home.art_studio.request_notice()
+				if not notice.is_empty():
+					label = ["paint","她的请求 · 参考图"]
+				else:
+					notice = _home.invitation.notice()
+					if not notice.is_empty():
+						label = ["book","她的分享 · 看作品"]
+					else:
+						notice = _home.company.card_notice()
+						if not notice.is_empty(): label = ["paint","她添了一枚贴纸"]
+		if label.is_empty() and actor._current_pose=="idle" and not actor._is_walking and _home.company.notice():
+			label = ["sofa","安静共处中"]
 		if label.is_empty():
 			var life: AutonomyController = _home.autonomy
 			var kind := str(_home.room_builder.get_item_config(life.current_item_id).get("type",""))
@@ -222,6 +269,8 @@ func _process(delta: float) -> void:
 		_age = 0.0
 		_title = label[1]
 		_icon = label[0]
+		if notice!=_target:
+			actor.set_held_picture(_home.invitation.held_picture() if notice.get("route")=="share" else null)
 		_target = notice
 		_last_width = 0.0
 		_hover = false
@@ -246,7 +295,8 @@ func _process(delta: float) -> void:
 		if not full or guest or speaking or not _place(anchor, radius, screen, guest):
 			clear()
 			return
-	_private = speaking or invite or guest
+	actor.show_reference_frame(_age if notice.get("route") in ["art_request","share"] else -1.0)
+	_private = speaking or invite or guest or _home.company.notice()
 	show()
 	_capture_guard()
 
@@ -262,6 +312,9 @@ func _measure(full: bool, zoom: float, limit: float, hint: bool) -> void:
 	if full:
 		var inset := 68 if _target.is_empty() else 100
 		var destination := "  ·  菜单栏客厅" if _target.get("route") == "lounge" else "  ·  菜单栏厨房"
+		if _target.get("route")=="art_request": destination = "  ·  侧栏画室"
+		if _target.get("route")=="postcard": destination = "  ·  侧栏贴纸"
+		if _target.get("route")=="share": destination = "  ·  侧栏分享"
 		var caption := _title + (destination if hint else "")
 		var width := _font.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x
 		if width + inset > limit:

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import desktop_session as S
-from observe_home import coverage
+from observe_home import coverage, read_rows
 
 
 class DesktopSessionTests(unittest.TestCase):
@@ -33,6 +33,43 @@ class DesktopSessionTests(unittest.TestCase):
         self.assertEqual(observed(), dict(count=2, peak=8, latest=None))
         self.events[-1]["zombie_children"] = 0
         self.assertEqual(observed(), dict(count=3, peak=8, latest=0))
+
+    def test_unreadable_log_records_cannot_bridge_an_observation_gap(self):
+        end = self.now + 86400
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "local.jsonl"
+            for records in (self.events, self.beats):
+                with log.open("wb") as out:
+                    for i, row in enumerate(records):
+                        out.write(json.dumps(row).encode() + b"\n")
+                        if i == 100:
+                            out.write(b"{bad\n")
+                parsed = list(read_rows(log))
+                report = (coverage(parsed, self.beats, end) if records is self.events
+                          else coverage(self.events, parsed, end))
+                self.assertFalse(report["ready"])
+                self.assertGreater(report["covered_seconds"], 0)
+                self.assertEqual(report["breaks"].get("unreadable_record"), 1)
+            with log.open("ab") as out:
+                out.write(b'{"partial":"\xe4')
+            report = coverage(self.events, read_rows(log), end)
+            self.assertFalse(report["ready"])
+            self.assertFalse(report["fresh"])
+            self.assertEqual(report["covered_seconds"], 0)
+
+    def test_child_streaks_require_adjacent_valid_samples(self):
+        end = self.now + 86400
+        for e, n in zip(self.events[-8:], [1, 0, 2, 1, None, 2, False, 1]):
+            e["zombie_children"] = n
+        report = coverage(self.events, self.beats, end)
+        self.assertEqual(report["child_observations"],
+                         dict(positive=5, longest_run=2, current_run=1, followed_by_zero=1))
+        self.assertTrue(report["ready"])
+        self.events[-1].pop("zombie_children")
+        self.assertIsNone(coverage(self.events, self.beats, end)["child_observations"]["current_run"])
+        self.events[-3]["paused"] = True
+        report = coverage(self.events, self.beats, end)
+        self.assertEqual(report["child_observations"]["positive"], 0)
 
     def test_reduced_probe_and_instance_check(self):
         values = dict(room_pid=42, home_live=True, autonomy_paused=False, fps=30.0,

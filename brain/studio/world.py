@@ -274,6 +274,12 @@ def world_expand(ctx: ActionContext, plan: dict) -> ActionResult:
     op = str(plan.get("op", "inspect_world")).strip().lower()
     goal_id = str(plan.get("goal_id", "")).strip() or ctx.decision_id
 
+    if op == "visit_spot":
+        from .spot import visit
+        return visit(ctx, world_expand)
+    if op in ("desktop_visit", "desktop_return", "desktop_activity"):
+        from .desktop import visit
+        return visit(ctx, op, plan.get("desktop_activity","idle"))
     if op == "inspect_world":
         ov = rooms.overview(ctx.base_dir, ctx.observed_room, ctx.observed_grid)
         return ActionResult({

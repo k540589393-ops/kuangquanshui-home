@@ -79,7 +79,14 @@ static func _event(entry: Dictionary, work: bool) -> Dictionary:
 		if entry.get("item")=="custom" and actual=="inspect_low" and not entry.has("facility_op"):
 			text="查看自制家具"
 		if entry.has("facility_op") and entry.get("contact") is bool and entry.contact:
-			text={"unlink_source":"移除成果引用","plant_seed":"播下花种","water_plant":"给盆栽浇水","plant_photo":"给花盆留影","share_plant":"分享花照",
+			text={"celebrate_day":"庆祝纪念日","day_letter":"写了一封纪念信","greet_guest":"在玄关打招呼","admit_guest":"邀请访客进玄关","offer_water":"为访客端水","take_parcel":"签收明信片","see_off":"送客",
+				"watch_bird":"在窗边看小鸟","gift_send":"送出一份礼物","gift_accept":"收下礼物","gift_decline":"婉拒礼物","shop_note":"记下想买的东西","shop_cross":"调整购物单","shop_buy":"在小店选购","shop_save":"存下零花钱","shop_take":"取出零花钱",
+				"shop_accept":"接下小店委托","shop_cancel":"退回小店委托","shop_claim":"领取委托报酬","shop_display":"摆出小店物件","shop_store":"收好小店物件",
+				"trial_drip":"试调滴灌器","verify_drip":"核对滴灌试验","install_drip":"装上滴灌器","fill_drip":"装入清水",
+				"enable_drip":"打开滴灌阀","stop_drip":"关闭滴灌阀","repair_drip":"检修滴灌器","remove_drip":"卸下滴灌器",
+				"make_friend":"从画中做出小伙伴","pause_friend":"让画中伙伴休息","wake_friend":"唤起画中伙伴",
+				"desktop_friend":"允许画中伙伴同行","home_friend":"让画中伙伴留在屋里","retire_friend":"收起画中伙伴",
+				"unlink_source":"移除成果引用","plant_seed":"播下花种","water_plant":"给盆栽浇水","plant_photo":"给花盆留影","share_plant":"分享花照",
 				"hide_plant":"收回花照","study_plant":"在画架看花照","clear_study":"收好花照","make_bowl":"制作餐具","shelve_bowl":"收进餐边柜","fetch_bowl":"取出餐具",
 				"mark_recipe":"给菜谱贴记号","take_loaf":"取出一块面包","halve_loaf":"把面包切成两半","pour_water":"往盆里倒了一段水","carry_plate":"把浅盘端到洗区",
 				"park_bowl":"把餐具放在桌角","lift_bowl":"收回餐具","wash_bowl":"洗净餐具","arrange_bowl":"用自制餐具摆盘",
@@ -139,6 +146,12 @@ static func _event(entry: Dictionary, work: bool) -> Dictionary:
 			# A scheduled pause can end early. Don't claim a duration actually elapsed.
 			text = "选择休息"
 			place = "日常"
+		elif action=="world_expand" and status=="spot_arrived":
+			var receipt=entry.get("outcome")
+			if not receipt is Dictionary or receipt.get("op")!="visit_spot" or receipt.get("ok")!=true: return {}
+			place=ROOMS.get(receipt.get("room_id"),"")
+			if place.is_empty(): return {}
+			text="应邀走到约定位置"
 		elif action == "paint_canvas" and status in ["accepted","canvas_saved"]:
 			var out = entry.get("outcome")
 			if not out is Dictionary or not out.get("canvas_receipt") is Dictionary:
@@ -173,27 +186,38 @@ static func _event(entry: Dictionary, work: bool) -> Dictionary:
 func _read(path: String) -> Array:
 	var file := FileAccess.open(path,FileAccess.READ)
 	if file == null:
+		_files.erase(path)
 		return []
-	var length := file.get_length()
-	var tag := [length,FileAccess.get_modified_time(path)]
-	if _files.has(path) and _files[path].tag == tag:
-		return _files[path].items
-	file.seek(maxi(0,length-LIMIT))
-	if length > LIMIT:
-		# The byte offset can fall in the middle of a UTF-8 character.
-		while file.get_position() < length and file.get_8() != 10:
-			pass
-	var items := []
-	var json := JSON.new()
-	while file.get_position() < length:
-		var line := file.get_line()
+	var length:=file.get_length()
+	var modified:=FileAccess.get_modified_time(path)
+	var prior:Dictionary=_files.get(path,{})
+	# Recheck same-second replacements once after the timestamp is stable.
+	var stable:=Time.get_unix_time_from_system()-modified>=2.
+	if stable and prior.get("stable",false) and prior.tag[1]==length and prior.tag[2]==modified:
+		return prior.items
+	var start:=maxi(0,length-LIMIT-1)
+	file.seek(start)
+	var tail:=file.get_buffer(length-start)
+	if tail.size()!=length-start:
+		_files.erase(path)
+		return []
+	if start>0 or length>LIMIT:
+		var boundary:=tail.find(10)
+		tail=tail.slice(boundary+1) if boundary>=0 else PackedByteArray()
+	var tag:=[path,length,modified,hash(tail)]
+	if prior.get("tag",[])==tag:
+		prior.stable=stable
+		return prior.items
+	var items:=[]
+	var json:=JSON.new()
+	for line in tail.get_string_from_utf8().split("\n",false):
 		if line.length() > 65536 or line.contains('"local_idle_fallback"'):
 			continue
 		if json.parse(line) == OK and json.data is Dictionary:
 			var event := _event(json.data,path.ends_with("/studio_history.jsonl"))
 			if not event.is_empty():
 				items.append(event)
-	_files[path] = {"items":items,"tag":tag}
+	_files[path] = {"items":items,"tag":tag,"stable":stable}
 	return items
 
 
@@ -213,16 +237,18 @@ func refresh() -> bool:
 					paths.append(ROOT+".home_life/"+file)
 					if paths.size() >= 8:
 						break
-	var events := []
 	for key in _files.keys():
 		if key not in paths:
 			_files.erase(key)
 	for path in paths:
-		events.append_array(_read(path))
+		_read(path)
 	var stamp := _files.values().map(func(file): return file.tag)
 	if stamp == _stamp:
 		return false
 	_stamp = stamp
+	var events:=[]
+	for path in paths:
+		if _files.has(path): events.append_array(_files[path].items)
 	events.sort_custom(func(a,b): return a.stamp > b.stamp)
 	rows.clear()
 	for event in events:

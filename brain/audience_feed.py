@@ -434,10 +434,14 @@ def load_audience_feed(data_dir: Path | None = None) -> dict:
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(d, dict):
-                d["veil_epoch"] = max(int(d.get("veil_epoch", 0) or 0), veil_epoch)
+                prior_epoch = int(d.get("veil_epoch", 0) or 0)
+                d["veil_epoch"] = max(prior_epoch, veil_epoch)
                 import resident_window
                 spans = resident_window.read(data_dir or DATA_DIR)["spans"]
-                if veil_on or (spans and str(d.get("updated_at", ""))[:19] <= spans[-1][1]):
+                # A delayed writer may have replaced the blank desktop feed.
+                # Never promote its cards into a newer visibility epoch.
+                if veil_on or prior_epoch < veil_epoch or (spans and str(d.get("updated_at", ""))[:19] <= spans[-1][1]):
+                    d["decision_id"] = ""
                     d["privacy_veil"] = veil_on
                     _clear_tool_fields(d)
                     d["project_card"] = {}
@@ -507,6 +511,7 @@ def set_privacy_veil(enabled: bool, data_dir: Path | None = None) -> dict:
         feed["schema_version"] = 5
         feed["event_seq"] = int(feed.get("event_seq", 0)) + 1
         feed["veil_epoch"] = new_epoch
+        feed["decision_id"] = ""
         feed["privacy_veil"] = flag
         feed["updated_at"] = now
         feed["expires_at"] = ""
@@ -531,6 +536,19 @@ def set_privacy_veil(enabled: bool, data_dir: Path | None = None) -> dict:
         return feed
 
 
+def _sidebar_quote(value: str) -> str:
+    """Preserve voluntary wording and paragraph breaks, applying the full public filter first."""
+    if not isinstance(value, str) or len(value) > 480:
+        return ""
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    if (not value.strip() or not value.replace("\n", "").isprintable()
+            or contains_sensitive_content(value)
+            or contains_sensitive_content(value.replace("\n", ""))
+            or not sanitize_public_text(value, max_len=480)):
+        return ""
+    return value
+
+
 def build_public_mind_card(
     plan: dict | None,
     *,
@@ -549,13 +567,13 @@ def build_public_mind_card(
     raw_reflection = ""
     raw_next = ""
     if isinstance(note, dict):
-        raw_intent = str(note.get("intent", ""))
-        raw_reflection = str(note.get("reflection", ""))
-        raw_next = str(note.get("next_plan", ""))
+        raw_intent = note.get("intent", "")
+        raw_reflection = note.get("reflection", "")
+        raw_next = note.get("next_plan", "")
     elif isinstance(note, str):
         raw_intent = note
     if not raw_intent:
-        raw_intent = str(plan.get("public_say", ""))
+        raw_intent = plan.get("public_say", "")
 
     clean_intent = sanitize_public_text(raw_intent, max_len=120, fallback="")
     clean_reflection = sanitize_public_text(raw_reflection, max_len=72, fallback="")
@@ -579,6 +597,9 @@ def build_public_mind_card(
         "decision_id": decision_id[:28],
         "version_tag": version_tag,
         "intent": clean_intent,
+        "original": {key: text for key, raw, short in (
+            ("intent", raw_intent, clean_intent), ("reflection", raw_reflection, clean_reflection),
+            ("next_plan", raw_next, clean_next)) if short and (text := _sidebar_quote(raw))},
         "reflection": clean_reflection,
         "tool_fact": tool_fact,
         "fact_status": fact_status,

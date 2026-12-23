@@ -39,6 +39,9 @@ var _detail_layer := CanvasLayer.new()
 var _gallery := CanvasLayer.new()
 var _public_view := false
 var _wallpaper_active := false
+var spot := preload("res://scripts/integrations/spot_invite.gd").new()
+var handplay := preload("res://scripts/ui/handplay.gd").new()
+var spot_card := preload("res://scripts/ui/spot_card.gd").new()
 var life_sidebar := preload("res://scripts/ui/life_sidebar.gd").new()
 var desktop_toolbar := preload("res://scripts/ui/desktop_toolbar.gd").new()
 var _need_reserve := 0.0
@@ -49,11 +52,15 @@ const BOOKS_MENU := 31
 const HOME_MENU := 32
 var workshop_panel := preload("res://scripts/ui/workshop_panel.gd").new()
 var art_studio := preload("res://scripts/integrations/art_studio.gd").new()
+var invitation := preload("res://scripts/integrations/work_invitation.gd").new()
 var art_panel := preload("res://scripts/ui/art_panel.gd").new()
 const FOYER_MENU := 26
 const UI_SCALE_MENU := 27
 var objects := preload("res://scripts/integrations/living_objects.gd").new()
 var foyer := preload("res://scripts/integrations/foyer.gd").new()
+var doorstep := preload("res://scripts/desktop/doorstep.gd").new()
+var company := preload("res://scripts/integrations/quiet_company.gd").new()
+var company_panel := preload("res://scripts/ui/company_panel.gd").new()
 var goal_panel := preload("res://scripts/ui/goal_panel.gd").new()
 var api_panel := preload("res://scripts/ui/api_panel.gd").new()
 var foyer_panel := preload("res://scripts/ui/foyer_panel.gd").new()
@@ -155,7 +162,11 @@ func _ready() -> void:
 	home_clock.resume_requested.connect(_resume_local_light)
 	kitchen_layer.add_child(cottage_views)
 	cottage_views.selected.connect(_cottage_action)
+	life_sidebar.live_view=preload("res://scripts/ui/life_now.gd").new()
+	life_sidebar.add_child(life_sidebar.live_view)
 	kitchen_layer.add_child(life_sidebar)
+	kitchen_layer.add_child(spot_card)
+	kitchen_layer.add_child(handplay)
 	life_sidebar.selected.connect(_side_action)
 	kitchen_layer.add_child(kitchen_panel)
 	kitchen_panel.dismiss()
@@ -173,7 +184,7 @@ func _ready() -> void:
 	art_panel.view_requested.connect(_view_easel)
 	art_panel.gallery_requested.connect(_open_gallery)
 	objects.wall_changed.connect(workshop_panel.gallery.refresh)
-	for panel in [goal_panel,api_panel]:
+	for panel in [goal_panel,api_panel,company_panel]:
 		kitchen_layer.add_child(panel)
 		panel.visibility_changed.connect(_on_foyer_visibility)
 	kitchen_layer.add_child(foyer_panel)
@@ -206,6 +217,13 @@ func _ready() -> void:
 			screen_layer.add_child(resident_screen)
 			resident_screen.setup(self)
 			autonomy.kitchen.resident_screen=resident_screen
+			invitation.setup(self)
+			autonomy.kitchen.invitation=invitation
+			company.setup(self)
+			spot.setup(self)
+			doorstep.setup(self)
+			autonomy.kitchen.doorstep=doorstep
+			autonomy.kitchen.company=company
 			workshop_panel.objects=objects
 			foyer.setup(self)
 			autonomy.kitchen.foyer = foyer
@@ -318,9 +336,13 @@ func _process(delta: float) -> void:
 		_next_clock_poll = ticks + 1000
 		_refresh_clock(Time.get_datetime_dict_from_system(false))
 	objects.sync_wall(delta)
+	if doorstep.active(): doorstep.tick(delta)
+	if objects._ready: objects.friend.tick(self,objects._state.get("friend",{}),delta)
+	if company.ready:
+		company.tick()
 	if lounge != null:
 		lounge.tick(delta)
-	if hud.need_panel.visible or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible:
+	if hud.need_panel.visible or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible:
 		_check_need_panel()
 	if kitchen_panel.visible and _invite_until > 0 and Time.get_unix_time_from_system() >= _invite_until:
 		_refresh_kitchen()
@@ -372,10 +394,12 @@ func _process(delta: float) -> void:
 
 func _sync_desktop_toolbar() -> void:
 	var allowed := _can_view_need_panel(true) and character.visible and not _return_to_wallpaper \
-			and not kitchen_panel.visible and not lounge_panel.visible and not appearance_panel.visible and not workshop_panel.visible and not art_panel.visible and not goal_panel.visible and not api_panel.visible and not foyer_panel.visible \
+			and not kitchen_panel.visible and not lounge_panel.visible and not appearance_panel.visible and not workshop_panel.visible and not art_panel.visible and not company_panel.visible and not goal_panel.visible and not api_panel.visible and not foyer_panel.visible \
 			and not (activity_view.visible and activity_view.expanded) and not (hud.need_panel.visible and not hud.need_panel.pinned)
 	desktop_toolbar.sync(allowed, _wallpaper_active)
 	life_sidebar.sync(allowed,self)
+	spot_card.sync(self)
+	handplay.sync(self)
 	cottage_views.sync(allowed,self)
 	home_clock.sync(cottage_views, _uses_local_light())
 
@@ -412,6 +436,12 @@ func _side_action(action: String) -> void:
 		"mode": _on_tray_menu_id_pressed(1 if _wallpaper_active else 0)
 		"size": _toggle_ui_size()
 		"目标": _open_private_panel(goal_panel)
+		"安静共处": _open_private_panel(company_panel)
+		"贴纸":
+			_open_private_panel(company_panel)
+			if company_panel.visible: company_panel.play()
+		"她的请求": _toggle_art()
+		"她的分享": _toggle_art(true)
 		"通用 OpenAI 接口": _open_private_panel(api_panel)
 		"外观": _toggle_appearance()
 		"需求": _toggle_need_strip()
@@ -425,10 +455,10 @@ func _side_action(action: String) -> void:
 
 
 func _wallpaper_click(packed: int) -> void:
-	if resident_screen.blocked or not _wallpaper_active or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active:
+	if resident_screen.blocked or not _wallpaper_active or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active:
 		return
 	var point := Vector2((packed >> 16) & 0xFFFF, packed & 0xFFFF) * get_viewport().get_visible_rect().size / 10000.0
-	if desktop_toolbar.activate(point) or life_sidebar.activate(point) or cottage_views.activate(point) or home_clock.activate(point):
+	if handplay.activate(point) or spot_card.activate(point) or desktop_toolbar.activate(point) or life_sidebar.activate(point) or cottage_views.activate(point) or home_clock.activate(point):
 		return
 	if audience_panel.visible and audience_panel.handle_desktop_click(point):
 		return
@@ -440,14 +470,16 @@ func _wallpaper_click(packed: int) -> void:
 		return
 	if _open_entry_at(point): return
 	if _open_basket_at(point): return
-	life_bubble.activate(point,true)
+	if life_bubble.activate(point,true): return
+	if character.hit_character(point) and handplay.open(): return
+	spot.select_at(point)
 
 
 func _can_move_camera() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
 	return not (resident_screen.blocked or focus is TextEdit or focus is LineEdit or privacy_veil.active or _public_view
 			or not _is_live_mode or character._private_use or _is_dragging_window
-			or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible
+			or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible
 			or (activity_view.visible and activity_view.expanded))
 
 
@@ -511,7 +543,7 @@ func _set_pan_target(target: Vector3) -> void:
 
 
 func _zoom_camera(amount: float) -> void:
-	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active \
+	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active \
 			or character._private_use or (activity_view.visible and activity_view.expanded):
 		return
 	if room_builder.use_connected_shell and (_zone_anchor.is_empty() or camera_follow_character or not _view_room.is_empty()):
@@ -768,6 +800,7 @@ func _sync_house(layout: Dictionary, live: bool, force := false) -> bool:
 		_room_lamp.position = Vector3(5, 3, 5)
 		_camera.far = 90.0
 		_sun_light.directional_shadow_max_distance = 48.0
+	invitation.recheck()
 	return was_connected and _house.active
 
 
@@ -884,7 +917,7 @@ func _fixed_look() -> bool:
 
 
 func _light_period() -> String:
-	if _uses_local_light(): return home_clock.period
+	if _uses_local_light(): return home_clock.period if DAYLIGHT.has(home_clock.period) else "sunny"
 	if _fixed_look():
 		match appearance_view.light.get("base"):
 			"moon": return "night"
@@ -931,7 +964,7 @@ func _apply_lighting() -> void:
 	if _fixed_look():
 		appearance_view.apply_light(self)
 	else:
-		var mix_keys := home_clock.light_mix(home_clock.minute) if _uses_local_light() else [period,period,0.0]
+		var mix_keys := home_clock.light_mix(home_clock.minute) if _uses_local_light() and home_clock.minute>=0 else [period,period,0.0]
 		var a: Array = DAYLIGHT[mix_keys[0]]
 		var b: Array = DAYLIGHT[mix_keys[1]]
 		var t: float = mix_keys[2]
@@ -948,6 +981,12 @@ func _apply_lighting() -> void:
 		_sky_mat.sky_top_color = a[8].lerp(b[8],t)
 		_sky_mat.sky_horizon_color = a[9].lerp(b[9],t)
 		env.background_color = a[10].lerp(b[10],t)
+		if _uses_local_light() and not home_clock.sky.is_empty():
+			var weather:Dictionary=home_clock.sky
+			var cloud:float={"晴":0.0,"云":.10,"雨":.22,"雪":.16}[weather.weather]
+			_sun_light.light_energy*=1.-cloud
+			_sun_light.light_color=_sun_light.light_color.lerp(Color(home_clock.Outside.LEAVES[weather.season]),.08)
+			_sky_mat.sky_top_color=_sky_mat.sky_top_color.lerp(Color("#94adc3"),cloud*(1.-_night_weight))
 		if _visual_style == "upgraded":
 			_sun_light.rotation_degrees = Vector3(-42,110,0)
 	# Updating this decorative window rebuilds its mesh. Limit it to phase changes.
@@ -1021,7 +1060,7 @@ func _toggle_workshop(uid: String = "") -> void:
 	if workshop_panel.visible:
 		workshop_panel.dismiss()
 		return
-	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible or art_panel.visible \
+	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible or art_panel.visible \
 			or not _can_view_need_panel(true) or not _house.active:
 		return
 	if _wallpaper_active:
@@ -1051,14 +1090,16 @@ func _open_gallery() -> void:
 	_open_desk("gallery")
 
 
-func _toggle_art() -> void:
+func _toggle_art(sharing := false) -> void:
 	if workshop_panel.visible:
 		return
 	if art_panel.visible:
 		art_panel.dismiss()
 		return
-	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible \
-			or not _can_view_need_panel(true) or not art_studio.available() or _find_fixture("easel").is_empty():
+	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible \
+			or not _can_view_need_panel(true) or not art_studio.available() or (not sharing and _find_fixture("easel").is_empty()):
+		return
+	if sharing and not art_panel.share.present(invitation):
 		return
 	if _wallpaper_active:
 		_return_to_wallpaper = true
@@ -1066,7 +1107,10 @@ func _toggle_art() -> void:
 	_orbit_button = MOUSE_BUTTON_NONE
 	_is_dragging_window = false
 	life_bubble.clear()
-	art_panel.present(art_studio)
+	if sharing:
+		art_panel.present_share()
+	else:
+		art_panel.present(art_studio)
 
 
 func _find_fixture(kind: String) -> String:
@@ -1135,7 +1179,7 @@ func _open_private_panel(panel: Control) -> void:
 
 
 func _toggle_foyer() -> void:
-	if goal_panel.visible or api_panel.visible or art_panel.visible or workshop_panel.visible:
+	if company_panel.visible or goal_panel.visible or api_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if foyer_panel.visible:
 		foyer_panel.dismiss()
@@ -1152,7 +1196,7 @@ func _toggle_foyer() -> void:
 
 
 func _on_foyer_visibility() -> void:
-	if not goal_panel.visible and not api_panel.visible and not foyer_panel.visible and _return_to_wallpaper:
+	if not company_panel.visible and not goal_panel.visible and not api_panel.visible and not foyer_panel.visible and _return_to_wallpaper:
 		_return_to_wallpaper = false
 		if is_inside_tree() and desktop_mode.current_mode == MacOSDesktopMode.Mode.DESKTOP_INTERACTIVE:
 			desktop_mode.set_mode(MacOSDesktopMode.Mode.WALLPAPER_PINNED)
@@ -1170,7 +1214,7 @@ func _toggle_ui_size() -> void:
 
 
 func _toggle_appearance() -> void:
-	if goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
+	if company_panel.visible or goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if appearance_panel.visible:
 		appearance_panel.dismiss()
@@ -1271,7 +1315,7 @@ func _close_appearance() -> void:
 
 
 func _toggle_lounge(notice := false) -> void:
-	if goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
+	if company_panel.visible or goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if appearance_panel.visible:
 		return
@@ -1311,7 +1355,7 @@ func _on_lounge_order(order: Dictionary) -> void:
 
 
 func _toggle_kitchen() -> void:
-	if goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
+	if company_panel.visible or goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if appearance_panel.visible or lounge_panel.visible:
 		return
@@ -1388,6 +1432,7 @@ func _can_view_need_panel(pinned := false) -> bool:
 func _check_need_panel() -> void:
 	if not _can_use_kitchen() or not character.visible:
 		if api_panel.visible: api_panel.dismiss()
+		if company_panel.visible: company_panel.dismiss()
 		if goal_panel.visible: goal_panel.dismiss()
 	if workshop_panel.visible and (not _can_use_kitchen() or not character.visible or not _house.active):
 		workshop_panel.dismiss()
@@ -1429,6 +1474,8 @@ func _toggle_need_strip() -> void:
 
 
 func _notification(what: int) -> void:
+	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_WM_CLOSE_REQUEST] and doorstep!=null:
+		doorstep.restore()
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_is_panning = false
 		_orbit_button = MOUSE_BUTTON_NONE
@@ -1460,7 +1507,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
+	if company_panel.visible or goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_C,KEY_K,KEY_B,KEY_M,KEY_P,KEY_T] and event.get_modifiers_mask() == 0:
 		var focus := get_viewport().gui_get_focus_owner()
@@ -1479,7 +1526,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_kitchen()
 			get_viewport().set_input_as_handled()
 			return
-	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or goal_panel.visible or foyer_panel.visible:
+	if kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_H:
@@ -1532,7 +1579,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 				if _is_live_mode and autonomy.recording_allowed and character.hit_character(mb.position):
-					autonomy.greet_viewer(true)
+					if not mb.double_click and not handplay.open() and not _house.active:
+						autonomy.greet_viewer(true)
 					get_viewport().set_input_as_handled()
 				else:
 					_try_pick_item(mb.position)
@@ -1588,6 +1636,7 @@ func _try_pick_item(screen_pos: Vector2) -> void:
 	var query := PhysicsRayQueryParameters3D.create(from, from + dir * _camera.far)
 	var hit := space.intersect_ray(query)
 	if hit.is_empty():
+		spot.select_at(screen_pos)
 		if room_builder.use_connected_shell and _zone_anchor.is_empty():
 			var rid := _house.floor_at(from, dir)
 			if not rid.is_empty():
@@ -1645,6 +1694,7 @@ func _on_integrations_updated(summary: Dictionary) -> void:
 
 
 func _on_desktop_mode_changed(mode_idx: int, _mode_label: String) -> void:
+	doorstep.restore()
 	_is_panning = false
 	_orbit_button = MOUSE_BUTTON_NONE
 	_is_dragging_window = false
@@ -1748,9 +1798,10 @@ func _setup_macos_menu_bar() -> void:
 
 
 func _on_tray_menu_id_pressed(id: int) -> void:
-	if id in [0,1,2] and (goal_panel.visible or api_panel.visible):
+	if id in [0,1,2] and (company_panel.visible or goal_panel.visible or api_panel.visible):
 		_return_to_wallpaper = false
 		goal_panel.dismiss()
+		company_panel.dismiss()
 		api_panel.dismiss()
 	if id in [0, 1, 2] and workshop_panel.visible:
 		_return_to_wallpaper = false

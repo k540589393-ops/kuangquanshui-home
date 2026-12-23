@@ -10,9 +10,13 @@ from facility_home import setup
 PROBE = """
     var life=main.autonomy
     var bubbles=preload("res://scripts/ui/bubble_content.gd")
-    var fake={"_is_walking":false,"_current_pose":"paint","paint_step":"meal"}
+    var fake={"_private_use":false,"frozen_motion":false,"_is_walking":false,"_current_pose":"paint","paint_step":"meal"}
     var fact={"_active_requested_action":"paint_strokes","_active_event_id":"p","_active_reached_target":true}
     assert(bubbles.activity(fake,fact,"easel")[1]=="餐桌速写")
+    for gate in ["_private_use","frozen_motion","_is_walking"]:
+        fake[gate]=true
+        assert(bubbles.activity(fake,fact,"easel").is_empty())
+        fake[gate]=false
     fake.paint_step="continue"
     assert(bubbles.activity(fake,fact,"easel")[1]=="接着画")
     fake.paint_step="pause"

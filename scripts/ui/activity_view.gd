@@ -287,7 +287,7 @@ func _load_computer_live() -> Dictionary:
 	var home := OS.get_environment("HOME")
 	if home.is_empty():
 		return {}
-	var p := home.path_join("Documents/Kuangquanshui/state/computer_live.json")
+	var p := preload("res://scripts/integrations/workspace_location.gd").root(home).path_join("state/computer_live.json")
 	if not FileAccess.file_exists(p):
 		return {}
 	var parsed = JSON.parse_string(FileAccess.get_file_as_string(p))

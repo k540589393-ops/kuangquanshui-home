@@ -6,7 +6,10 @@ const MUTE := Color("#537477")
 const TEAL := Color("#117268")
 const WIDTH := 300.0
 const ROW := 41.0
-const TOOLS := ["外观","光照","需求","气泡","全屋","跟随","通用 OpenAI 接口"]
+var _art_request := ""
+var _sharing := false
+const TOOLS := ["外观","光照","需求","气泡","全屋","跟随","通用 OpenAI 接口","安静共处"]
+var live_view
 var history := preload("history_reader.gd").new()
 var _font := SystemFont.new()
 var _bold := SystemFont.new()
@@ -41,6 +44,8 @@ func _ready() -> void:
 
 func _after_frame() -> void:
 	_last_rect = get_global_rect() if is_visible_in_tree() else Rect2()
+	if live_view!=null and live_view.is_visible_in_tree():
+		_last_rect=_last_rect.merge(live_view.get_global_rect())
 
 
 func mask_preview(image: Image) -> void:
@@ -54,21 +59,30 @@ func mask_preview(image: Image) -> void:
 func sync(allowed: bool, home) -> void:
 	visible = allowed and not home.hud._inspector_panel.is_visible_in_tree()
 	var cutoff: String = home.audience_panel.resident_cutoff
-	if not visible or home.autonomy.is_silent() or home.audience_panel.privacy_veil or home.resident_screen.blocked:
+	var share_now: bool=(visible and not home.autonomy.is_silent() and not home.audience_panel.privacy_veil
+			and not home.resident_screen.blocked and not home.resident_screen.closed
+			and not home.character._private_use and home.room_builder.active_room_id!="bathroom")
+	if not share_now:
+		if live_view!=null: live_view.reset()
 		_set_shared([])
 		_next_read = 0
 	elif Time.get_ticks_msec() >= _next_read or cutoff != _cutoff:
-		_next_read = Time.get_ticks_msec()+1000
+		_next_read = Time.get_ticks_msec()+500
 		_cutoff = cutoff
-		var path := "res://data/audience_live.json"
-		var feed = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
-		_set_shared(_public_lines(feed,Time.get_datetime_string_from_system(false,false),cutoff))
+		var feed:Dictionary=home.privacy_veil.read_feed()
+		var now:=Time.get_datetime_string_from_system(false,false)
+		_set_shared(_public_lines(feed,now,cutoff))
+		if live_view!=null: live_view.receive(feed,now,cutoff,_shared)
 	if not visible:
 		_tools = false
 		return
 	var screen := get_viewport_rect().size
 	var pinned: bool = home._wallpaper_active
-	var flags := [pinned,home.hud.reading_mode,home.hud.need_panel.pinned,home.life_bubble.enabled]
+	var state: String = home.art_studio.request_view().get("state","")
+	_art_request = {"pending":"她的请求   ·   画室参考图","later":"她的请求   ·   稍后回应"}.get(state,"")
+	_sharing = home.invitation.pending()
+	var extra := 0.0 if _tools or (_art_request.is_empty() and not _sharing) else ROW
+	var flags := [pinned,home.hud.reading_mode,home.hud.need_panel.pinned,home.life_bubble.enabled,_art_request,_sharing]
 	var top := 104.0
 	if home.activity_view.visible:
 		top = maxf(top,home.activity_view._card_rect.end.y+12)
@@ -90,18 +104,24 @@ func sync(allowed: bool, home) -> void:
 	if narrow:
 		factor = minf(factor,minf(0.8,(screen.x-24)/WIDTH))
 	var available := (bottom-top)/factor
-	var count := clampi(floori((available-102)/ROW),0,1 if narrow else 5)
+	var reserve:=0.0
+	if live_view!=null and share_now:
+		var controls:=102+ROW*4 if _tools else (52.0 if _folded else 102+ROW)
+		reserve=live_view.arrange(home,available-controls-extra)
+	var count := clampi(floori((available-reserve-102-extra)/ROW),0,1 if narrow else 5)
 	if count != _count or flags != _flags:
+		var first:=_page*_count
 		_count = count
 		_flags = flags
-		_page = 0
+		_page=floori(first/float(_count)) if _count>0 else 0
+		_turn(0)
 		queue_redraw()
 	var rows := 4 if _tools else (0 if _folded else _count)
 	if _tools:
 		factor = minf(factor,(bottom-top)/(102+ROW*4))
-	size = Vector2(WIDTH,52 if _folded and not _tools else 102+ROW*rows)
+	size = Vector2(WIDTH,extra+(52 if _folded and not _tools else 102+ROW*rows))
 	scale = Vector2.ONE*factor
-	var y := bottom-size.y*factor if narrow or (_folded and not _tools) else clampf((screen.y-size.y*factor)*0.48,top,bottom-size.y*factor)
+	var y := bottom-size.y*factor if narrow or (_folded and not _tools) else clampf((screen.y-size.y*factor)*0.48,top+reserve*factor,bottom-size.y*factor)
 	position = Vector2(screen.x-size.x*factor-(12 if narrow else 22),y).round()
 
 
@@ -129,12 +149,22 @@ func _public_lines(feed, now: String, cutoff: String) -> Array:
 		var text = card.get(pair[0],"")
 		if not text is String or text.length()>120 or text.contains("\n") or text.contains("\r"):
 			return []
+		if text.is_empty(): continue
+		var originals=card.get("original",{})
+		if not originals is Dictionary: return []
+		var original=originals.get(pair[0],text)
+		if not original is String or original.length()>480 or original.contains("\r"): return []
 		var label: String = pair[1]
-		while not text.is_empty():
-			var part: String = text.left(13)
-			lines.append({"label":label,"text":part})
-			label = ""
-			text = text.substr(part.length())
+		for paragraph in original.split("\n",true):
+			var line:=""
+			for ch in paragraph:
+				if line.length()>=13 or _font.get_string_size(line+ch,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x>220:
+					lines.append({"label":label,"text":line})
+					label=""
+					line=""
+				line+=ch
+			lines.append({"label":label,"text":line})
+			label=""
 	return lines
 
 
@@ -154,9 +184,19 @@ func _process(delta: float) -> void:
 		return
 	_poll -= delta
 	if _poll <= 0:
-		_poll = 3
+		_poll = 1.5
+		# Follow fresh events on page one. When someone is reading an
+		# older page, keep the first visible receipt in the viewport.
+		var index:=_page*_count
+		var anchor:Dictionary=history.rows[index] if index>0 and index<history.rows.size() else {}
 		if history.refresh():
-			_page = 0
+			if not anchor.is_empty():
+				for i in history.rows.size():
+					var row:Dictionary=history.rows[i]
+					if row.stamp==anchor.stamp and row.text==anchor.text and row.place==anchor.place:
+						_page=floori(i/float(_count))
+						break
+			_turn(0)
 			queue_redraw()
 
 
@@ -167,19 +207,24 @@ func _turn(direction: int) -> void:
 
 
 func activate(point: Vector2) -> bool:
+	if live_view!=null and live_view.activate(point): return true
 	if not is_visible_in_tree() or not get_global_rect().has_point(point):
 		return false
 	var p := get_global_transform().affine_inverse()*point
-	if _folded and not _tools and p.x>=55 and p.x<102:
+	if not _tools and (_sharing or not _art_request.is_empty()) and (p.y>=52 if _folded else (p.y>=size.y-50-ROW and p.y<size.y-50)):
+		selected.emit("她的分享" if _sharing and (_art_request.is_empty() or p.x>=150) else "她的请求")
+	elif _folded and not _tools and p.x>=55 and p.x<102:
 		selected.emit("目标")
 	elif _folded and not _tools and p.x < 102:
 		_folded = false
 		_poll = 0
-	elif p.y >= size.y-50:
-		var index := clampi(floori(p.x/100),0,2)
+	elif (_folded and not _tools) or p.y >= size.y-50:
+		var index := clampi(floori((p.x-10)/70),0,3)
 		if _folded and not _tools:
-			index = clampi(floori((p.x-102)/64),0,2)
-		if index == 2:
+			index = clampi(floori((p.x-102)/48),0,3)
+		if index==2:
+			selected.emit("贴纸")
+		elif index == 3:
 			_tools = not _tools
 			_poll = 0
 		else:
@@ -200,7 +245,6 @@ func activate(point: Vector2) -> bool:
 			_turn(-1 if p.x < 226 else 1)
 	elif _tools:
 		var idx := 2*floori((p.y-51)/ROW)+int(p.x>=150)
-		if idx==7: idx=6
 		if idx >= 0 and idx < TOOLS.size():
 			selected.emit(TOOLS[idx])
 	queue_redraw()
@@ -230,13 +274,20 @@ func _draw() -> void:
 	if _flags.is_empty():
 		return
 	draw_style_box(_card,Rect2(Vector2.ZERO,size))
+	if not _tools and (_sharing or not _art_request.is_empty()):
+		var line_y := 52.0 if _folded else size.y-50-ROW
+		if _sharing and not _art_request.is_empty():
+			_button(Rect2(12,line_y,134,35),"她的请求",true)
+			_button(Rect2(154,line_y,134,35),"她的分享",true)
+		else:
+			_button(Rect2(12,line_y,276,35),"她的分享   ·   看作品" if _sharing else _art_request,true)
 	if _folded and not _tools:
 		_text(11,32,"记录",16,INK,true)
 		_button(Rect2(54,9,45,34),"目标")
 		if not _shared.is_empty(): draw_circle(Vector2(47,18),4,TEAL)
-		var captions := ["交互" if _flags[0] else "壁纸","UI－" if _flags[1] else "UI＋","设置"]
-		for i in 3:
-			_button(Rect2(102+i*64,9,60,34),captions[i])
+		var captions := ["交互" if _flags[0] else "壁纸","UI－" if _flags[1] else "UI＋","贴纸","设置"]
+		for i in 4:
+			_button(Rect2(102+i*48,9,45,34),captions[i],i==2)
 		return
 	if _tools:
 		_text(20,33,"小屋设置",19,INK,true)
@@ -254,7 +305,7 @@ func _draw() -> void:
 	_text(257,31,"返回" if _tools else ("展开" if _folded else "收起"),15,TEAL,true)
 	if _tools:
 		for i in TOOLS.size():
-			_button(Rect2(13+(i%2)*140,53+floori(i/2.0)*ROW,274 if i==6 else 134,35),TOOLS[i],(i==2 and _flags[2]) or (i==3 and _flags[3]))
+			_button(Rect2(13+(i%2)*140,53+floori(i/2.0)*ROW,134,35),"通用 API" if i==6 else TOOLS[i],(i==2 and _flags[2]) or (i==3 and _flags[3]))
 	elif not _folded and _ideas and _count>0:
 		if _shared.is_empty():
 			_text(18,83,"她现在没有公开的想法",16,MUTE)
@@ -282,6 +333,6 @@ func _draw() -> void:
 			var label: String = row.text + (" ×%d" % row.count if row.count>1 else "")
 			_text(74,y+26,label,15 if label.length()>8 else 16,INK,true)
 			_text(284-_font.get_string_size(row.place,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x,y+26,row.place,14,Color("#9b5528") if row.work else TEAL)
-	for i in 3:
-		var titles := ["交互" if _flags[0] else "壁纸","UI－" if _flags[1] else "UI＋","记录" if _tools else "设置"]
-		_button(Rect2(12+i*93,size.y-44,89,34),titles[i],i==2 and _tools)
+	var titles := ["交互" if _flags[0] else "壁纸","UI－" if _flags[1] else "UI＋","贴纸","记录" if _tools else "设置"]
+	for i in 4:
+		_button(Rect2(11+i*70,size.y-44,67,34),titles[i],i==2 or (i==3 and _tools))
