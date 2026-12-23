@@ -107,7 +107,7 @@ func feedback(order: Dictionary, gesture: String) -> void:
 
 
 func _allowed() -> bool:
-	if _home.doorstep.active(): return false
+	if _home.doorstep.active() or _home.appearance_panel.visible: return false
 	var visiting: bool = _home.kitchen_panel.visible or (_cat_bubble != null and _home.lounge_panel.visible)
 	if _home.workshop_panel.visible or _home.art_panel.visible or _home.company_panel.visible or _home.goal_panel.visible or _home.api_panel.visible or _home.foyer_panel.visible or not enabled or not (_home._can_view_need_panel(true) or (visiting and _home._can_use_kitchen())):
 		return false
@@ -236,6 +236,23 @@ func _process(delta: float) -> void:
 			if not words.is_empty():
 				speaking = true
 				label = ["look",words.left(80)]
+		var gesture=_home.handplay
+		if label.is_empty() and gesture.visible and gesture.state=="reply" and Time.get_ticks_msec()-gesture.burst<3000 and not gesture.spoken.is_empty():
+			speaking=true
+			label=["look",gesture.spoken]
+		if label.is_empty() and gesture.visible and not gesture.answer_hand.is_empty() and not actor._is_walking:
+			var caption: String={"heart":"比心","five":"击掌","accept":"小纸花","paper":"布","scissors":"剪刀","rock":"石头"}.get(gesture.answer_hand,"")
+			if not caption.is_empty():label=["flower" if gesture.answer_hand in ["heart","accept"] else "wave",caption]
+		if label.is_empty() and not actor.attention_kind.is_empty() and _home.handplay.allowed():
+			label=["look","望向那边" if actor.attention_kind=="floor" else "抬头看你"]
+			if actor.attention_kind=="point":label=["look","指向那边"]
+			if actor.attention_kind=="lean":label=["look","俯身看看"]
+			if actor.attention_kind=="wave" and actor._current_pose!="lounge_sit":label=["wave","挥挥手"]
+		if label.is_empty():label=_home.spot.furniture.caption(actor)
+		if label.is_empty() and actor._is_walking and _home.spot.moving():
+			label=["look","走过去"]
+		if label.is_empty() and actor._is_walking and _home.spot.doc.state=="walking" and _home.spot.permitted():
+			label=["invite","正在赴约"]
 		if label.is_empty() and _home.company.mode=="available" and actor._current_pose != "sleep" and (_cat_bubble == null or not _home.lounge_panel.visible):
 			notice = Content.current(_notes,Time.get_unix_time_from_system())
 			if not _lounge_note.is_empty() and Time.get_unix_time_from_system() < _lounge_note.until:
@@ -296,7 +313,7 @@ func _process(delta: float) -> void:
 			clear()
 			return
 	actor.show_reference_frame(_age if notice.get("route") in ["art_request","share"] else -1.0)
-	_private = speaking or invite or guest or _home.company.notice()
+	_private = speaking or invite or guest or _home.company.notice() or _home.spot.furniture.active() or Time.get_ticks_msec()<_home.spot.furniture.result_until or _home.spot.moving() or _home.spot.doc.state=="walking" or not actor.attention_kind.is_empty() or not _home.handplay.answer_hand.is_empty()
 	show()
 	_capture_guard()
 
@@ -360,6 +377,8 @@ func _place(point: Vector2, radius: float, screen: Vector2, guest: bool) -> bool
 func _occluders(guest: bool) -> Array:
 	var obstacles := []
 	var hud: RoomHUD = _home.hud
+	for overlay in [_home.play_dock,_home.play_dock.tooltip,_home.spot_card,_home.fixture_bubble,_home.handplay]:
+		if overlay.is_visible_in_tree():obstacles.append(overlay.get_global_rect())
 	if _home.desktop_toolbar.is_visible_in_tree():
 		obstacles.append(_home.desktop_toolbar.get_global_rect())
 	if _home.home_clock.is_visible_in_tree():

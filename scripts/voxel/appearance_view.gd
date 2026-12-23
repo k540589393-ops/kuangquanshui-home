@@ -40,6 +40,9 @@ func show_in(home, state: Dictionary) -> void:
 				walls[rid] = Looks.resolve(state,row.architecture)
 			if row.furniture != "sea":
 				furniture[rid] = Looks.resolve(state,row.furniture)
+			if row.get("rug","match")!="match":
+				furniture[rid]=furniture.get(rid,{}).duplicate()
+				furniture[rid].rug=row.rug
 		var face := Looks.resolve(state,state.person)
 		var clothes := Looks.resolve(state,state.outfit)
 		home.character.set_appearance(face.base,clothes.base,face if face.has("colors") else {},clothes if clothes.has("colors") else {},state.get("pieces",{}))

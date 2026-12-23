@@ -15,6 +15,7 @@ signal owner_message_submitted(text: String)
 signal owner_presence_cycled(mode: String)
 
 var _root_control: Control
+var _chrome:Array[Control]=[]
 var need_panel := preload("res://scripts/ui/need_panel.gd").new()
 var _restore_btn: Button
 var _title_label: Label
@@ -225,6 +226,7 @@ func _build_ui() -> void:
 	bot_panel.offset_top = -96
 	bot_panel.offset_bottom = -18
 	_root_control.add_child(bot_panel)
+	_chrome.assign([tl_panel,_chat_panel,bot_panel])
 
 	var bot_vbox := VBoxContainer.new()
 	bot_vbox.add_theme_constant_override("separation", 6)
@@ -322,6 +324,11 @@ func _make_btn(text: String) -> Button:
 	sb_pressed.bg_color = Color(0.76, 0.89, 0.96, 1.0)
 	b.add_theme_stylebox_override("pressed", sb_pressed)
 	return b
+
+
+func compact(active:bool)->void:
+	for panel in _chrome:
+		if panel.visible==active: panel.visible=not active
 
 
 func is_hud_hidden() -> bool:

@@ -282,6 +282,8 @@ func run():
 	await process_frame
 	var pos = c.global_position
 	var ledger = a.kitchen.ledger.snapshot()
+	m._sync_desktop_toolbar()
+	m.play_dock.choose(6)
 	for i in 7:
 		tap(i)
 		var panel = [m.kitchen_panel,m.foyer_panel,m.art_panel,m.workshop_panel,m.workshop_panel,m.workshop_panel,m.workshop_panel][i]

@@ -64,7 +64,11 @@ func _process(delta: float) -> void:
 	_poll_life -= delta
 	if _poll_life <= 0.0:
 		_poll_life = 1.0
-		data_bridge.tick_life(autonomy.is_paused)
+		# A physical walk owns .life.lock. Keep a due heartbeat due until it is free.
+		var trip=get_parent().get("spot")
+		var busy:bool=trip!=null and ((trip.moving() and Time.get_ticks_msec()<trip.travel_deadline)
+			or (trip.furniture.active() and Time.get_ticks_msec()<trip.furniture.deadline))
+		data_bridge.tick_life(autonomy.is_paused or busy)
 	while _server.is_connection_available():
 		var peer := _server.take_connection()
 		if peer != null:
@@ -139,6 +143,23 @@ func _try_handle_request(peer: StreamPeerTCP, raw: PackedByteArray) -> bool:
 
 func _route(method: String, path: String, body: Dictionary) -> Dictionary:
 	var screen=get_parent().get("resident_screen")
+	if method=="POST" and path=="/local_destination":
+		var owner=get_parent().get("spot")
+		var token=body.get("local_visit")
+		if owner==null or not token is String or body.get("room_pid")!=OS.get_process_id() or not owner.authorized_step(token):
+			return {"ok":false}
+		return {"ok":true,"room":owner.destination.room,"cell":owner.destination.cell}
+	if method=="POST" and path=="/local_arrived":
+		var offer=get_parent().get("spot")
+		if offer==null or body.get("room_pid")!=OS.get_process_id() or offer.local_token.is_empty() or body.get("local_visit")!=offer.local_token:
+			return {"ok":false}
+		offer.local_verified=true
+		return {"ok":true}
+	if method=="POST" and path in ["/walk_segment","/sync_world"] and body.has("local_visit"):
+		var owner=get_parent().get("spot")
+		var key=body.local_visit
+		if not key is String or owner==null or not owner.authorized_step(key) or body.get("decision_id",key)!=key:
+			return {"ok":false,"error":"room_busy"}
 	if method=="POST" and path=="/resident_view":
 		if autonomy.kitchen==null or not autonomy.kitchen.authorized(body): return {"ok":false}
 		if body.get("view")=="state": return _handle_get_state()
@@ -278,7 +299,7 @@ func _handle_get_state() -> Dictionary:
 		"world_room_count": world_room_count,
 		"current_item_id": autonomy.current_item_id if autonomy != null else "",
 		"walking": character != null and character._is_walking,
-		"activity_in_progress": not autonomy._active_event_id.is_empty(),
+		"activity_in_progress": not autonomy._active_event_id.is_empty() or _using_local_furniture(),
 		"current_pose": character._current_pose if character != null else "idle",
 		"pending_owner_interaction": autonomy.get_pending_owner_interaction() if autonomy != null else {},
 		"current_activity": autonomy.current_activity_name if autonomy != null else "",
@@ -311,6 +332,11 @@ func _on_travel_arrival() -> void:
 		_crossed = character.global_position.is_equal_approx(_entry_point)
 
 
+func _using_local_furniture()->bool:
+	var trip=get_parent().get("spot")
+	return trip!=null and trip.furniture.active()
+
+
 func _travel_status() -> Dictionary:
 	var pos := character.global_position
 	return {
@@ -318,7 +344,7 @@ func _travel_status() -> Dictionary:
 		"world_version": world_version, "character_grid": [floori(pos.x), floori(pos.z)],
 		"walking": character._is_walking, "decision_id": _walking_decision,
 		"crossing_id": _crossing_id, "crossing_complete": _crossed and pos.is_equal_approx(_entry_point),
-		"activity_in_progress": not autonomy._active_event_id.is_empty(),
+		"activity_in_progress": not autonomy._active_event_id.is_empty() or _using_local_furniture(),
 		"autonomy_paused": autonomy.is_paused or not autonomy.recording_allowed,
 	}
 
@@ -404,6 +430,8 @@ func _walk_segment(body: Dictionary) -> Dictionary:
 	_walking_decision = decision
 	_approach = approach
 	autonomy._rest_decision = ""
+	if body.has("local_visit") and autonomy.kitchen!=null:
+		autonomy.kitchen.ledger.depart("resident")
 	autonomy._set_item_active(autonomy.current_item_id, false)
 	autonomy.current_item_id = ""
 	autonomy.current_activity_name = "在房间里走动" if door.is_empty() else "走向房门"
@@ -1125,6 +1153,8 @@ func _handle_capture_preview(body: Dictionary) -> Dictionary:
 		return { "_status": 500, "ok": false, "error": "Empty viewport image" }
 	get_parent().life_sidebar.mask_preview(img)
 	get_parent().spot_card.mask_preview(img)
+	get_parent().fixture_bubble.mask_preview(img)
+	get_parent().play_dock.mask_preview(img)
 	get_parent().handplay.mask_preview(img)
 	var dir_abs := ProjectSettings.globalize_path("res://previews")
 	DirAccess.make_dir_recursive_absolute(dir_abs)

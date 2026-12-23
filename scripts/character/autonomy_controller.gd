@@ -166,7 +166,7 @@ func _same_rest(id:String) -> bool:
 
 func _sync_rest(delta:float) -> void:
 	character.frozen_motion=is_paused
-	if is_paused or (not character.bed_motion.bound() and not character.quiet_rest): return
+	if is_paused or character._interact_mode=="local_sleep" or (not character.bed_motion.bound() and not character.quiet_rest): return
 	_sleep_check-=delta
 	if _sleep_check>0.: return
 	_sleep_check=2.
@@ -242,6 +242,9 @@ func _tick_need_clock(tick_usec: int, wall_sec: float) -> void:
 	if not matches:
 		_rest_decision = ""
 	var resting := matches and (_rest_bed.is_empty() or character.bed_motion.contact)
+	# A player-directed nap has no studio ID. Only real, uninterrupted contact counts.
+	if character._interact_mode=="local_sleep" and character._current_pose=="sleep":
+		resting=_rest_is_visible() and character.bed_motion.bed_id==character._interact_item_id
 	# Use monotonic real time, independent of animation speed. Discard gaps
 	# across system sleep, stalled frames or a wall-clock adjustment.
 	if (_need_last_tick >= 0 and elapsed > 0 and elapsed <= 2000000
@@ -376,6 +379,18 @@ func restore_after_layout_ready() -> void:
 	if active_decision_status in ["completed","holding_current"] and current_activity_name == "休息" and kind!="sunny_cat" and not Amenities.POSES.has(kind):
 		_restore_status = "restored_consistent"
 		return
+	# Old checkpoints were written just before the last page or brush stroke
+	# settled. A remaining priority lock is not permission to repeat the gesture.
+	if active_decision_status=="completed" and kind in ["bookshelf","diary","easel"] and current_item_id==target_id:
+		current_activity_name="休息"
+		_restore_status="restored_consistent"
+		return
+	# Keep an already finished meal at its actual seat, without replaying it
+	# or replacing the persisted target with an empty fixture.
+	if kind=="dining_table" and active_decision_status=="completed" and current_item_id==target_id:
+		if Vector2i(floori(character.global_position.x),floori(character.global_position.z))==cell:
+			_restore_status="restored_consistent"
+			return
 	if kind=="bed" and active_decision_status!="in_transit":
 		# Never turn a bedside control or a stale bed target into a new nap.
 		var here:=Vector2i(floori(character.global_position.x),floori(character.global_position.z))
@@ -793,6 +808,8 @@ func _finish_experience() -> void:
 	if facility.is_empty() and actual_pose in ["read","diary_write","diary_read","paint","paint_inspect"]:
 		character.set_activity_pose("idle","")
 		current_activity_name="休息"
+		if not owner_id.is_empty() and owner_id==active_decision_id and final_status=="completed":
+			_persist_active_decision()
 	if not character.tool_step.is_empty() or (facility.is_empty() and actual_pose in ["computer_type","computer_mouse"]):
 		character.tool_step=""
 		character.set_activity_pose("computer_observe","")
@@ -952,7 +969,7 @@ func _process(delta: float) -> void:
 	# NOTE: No fake time-based pixel reveal on the easel!
 	# Every pixel shown on the easel comes strictly from real brush strokes in data/works/canvases/.
 
-	if _waiting_for_arrival:
+	if _waiting_for_arrival or character._interact_mode.begins_with("local_"):
 		return
 
 	# Also settle a visit interrupted by pause. Never end a new walk or

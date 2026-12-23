@@ -3,6 +3,7 @@ extends Control
 ## the same revision. Closing, losing privacy or a newer choice drops the draft.
 signal preview_requested(state: Dictionary)
 signal closed
+signal turned(delta:float)
 signal frame_requested(room_id: String)
 
 const Looks := preload("res://scripts/integrations/appearance.gd")
@@ -41,6 +42,30 @@ var _editor := Control.new()
 var _hint := Control.new()
 var _closet := Panel.new()
 var _fitting := false
+var _quick:=Panel.new()
+var _page:=0
+var _turning:=false
+var _rng:=RandomNumberGenerator.new()
+const SETS := [
+	[
+		["发型",["晴蓝","齐刘海","蓝鲸","缎带"],["8fb8e4","afd8ce","5579ac","eca695"],
+			[{"person":"sea","hair":"base"},{"person":"sea","hair":"bob156"},{"person":"moonhair","hair":"base"},{"person":"sketch","hair":"base"}]],
+		["衣裙",["围裙","浅紫","木扣","披肩"],["8abadd","c6ade1","c7a576","768bc9"],
+			[{"outfit":"apron","blouse":"base","skirt":"base"},{"outfit":"apron","blouse":"puff155","skirt":"wrap155"},{"outfit":"toggle","blouse":"base","skirt":"base"},{"outfit":"cape","blouse":"base","skirt":"base"}]],
+		["鞋子",["原款","藏蓝","海沫","蓝扣"],["d4ae89","546789","91decf","709ebc"],
+			[{"shoes":"base","anklet":"base"},{"shoes":"navy","anklet":"base"},{"shoes":"base","anklet":"foam154"},{"shoes":"navy","anklet":"foam154"}]]
+	],[
+		["建筑",["海盐","藏画仓","暖杏","和室"],["91ccbf","b68463","f2bd86","ab885b"],
+			[{"architecture":"sea"},{"architecture":"barn"},{"architecture":"alcove"},{"architecture":"lattice"}]],
+		["家具",["原木","胡桃","薄荷","星夜"],["efc185","916951","9ad8bf","616f99"],
+			[{"furniture":"sea"},{"furniture":"walnut"},{"furniture":"sherbet"},{"furniture":"midnight"}]],
+		["地毯",["随家具","胡桃","薄荷","星夜"],["e8cca0","916951","9ad8bf","616f99"],
+			[{"rug":"match"},{"rug":"walnut"},{"rug":"sherbet"},{"rug":"midnight"}]],
+		["全屋光照",["白昼","晨曦","落日","月光"],["ffe1a4","f4b9be","ef9657","758dcc"],
+			[{"light":"sea"},{"light":"dawn"},{"light":"sunset"},{"light":"moon"}]]
+	]
+]
+var _captions:Array[Label]=[]
 
 
 func _box(color: Color, edge: Color, radius := 10) -> StyleBoxFlat:
@@ -159,6 +184,7 @@ func _ready() -> void:
 	_button(_sheet,"undo","还原",_reset,23,599,92,42)
 	_button(_sheet,"portrait","看人物",_portrait,123,599,96,42)
 	_paint(_button(_sheet,"save","保存搭配",_save,227,599,164,42,16),TEAL,Color.WHITE,TEAL)
+	_build_quick()
 	resized.connect(_fit)
 	_fit()
 
@@ -174,6 +200,8 @@ func width_ratio() -> float:
 
 
 func present(model: Looks, room: String) -> void:
+	_quick.hide()
+	_turning=false
 	_fitting=false
 	_model = model
 	_base = model.snapshot()
@@ -204,6 +232,12 @@ func _after_draw() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if visible and _quick.visible:
+		if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+			_turning=event.pressed and event.position.x<_sheet.position.x
+		if _turning and event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			turned.emit(event.relative.x*0.35)
+			get_viewport().set_input_as_handled()
 	if visible and event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE,KEY_B] and event.get_modifiers_mask() == 0:
 		get_viewport().set_input_as_handled()
 		dismiss()
@@ -224,6 +258,10 @@ func _portrait() -> void:
 
 
 func _toggle_closet() -> void:
+	if _quick.visible:
+		_quick.hide()
+		_refresh()
+		return
 	_fitting=not _fitting
 	_refresh()
 	if _fitting: _portrait()
@@ -253,13 +291,14 @@ func _selected(key: String) -> String:
 		return _changes[key]
 	if key in Looks.GLOBAL:
 		return _base[key]
-	var current: String = _base.rooms.main_room[key]
+	if key in Looks.PIECES: return _base.pieces[key]
+	var current: String = _base.rooms.main_room.get(key,"match")
 	if _room == "*":
 		for room in _base.rooms.values():
-			if room[key] != current:
+			if room.get(key,"match") != current:
 				return ""
 		return current
-	return _base.rooms[_room][key]
+	return _base.rooms[_room].get(key,"match")
 
 
 func _step(key: String, delta: int) -> void:
@@ -331,9 +370,11 @@ func _palette() -> void:
 
 func _refresh() -> void:
 	_closet.visible=_fitting
+	_buttons.quick.visible=not _quick.visible and not _fitting
 	_buttons.closet.text="返回外观册" if _fitting else "打开衣柜"
 	for part in Looks.PIECES:
 		_buttons[part].text=Looks.PIECES[part][_changes.get(part,_base.pieces[part])]
+	if _quick.visible:_refresh_quick()
 	_buttons.scope.text = Looks.ROOMS.get(_room,"全部九间")
 	_buttons.focus.text = "看全屋" if _room == "*" else "看房间"
 	for key in NAMES:
@@ -360,7 +401,7 @@ func _refresh() -> void:
 		_status.text = "先选上面的部位，再点色块替换这一种颜色"
 	if _draft.action == "apply" and _changes.is_empty():
 		if not _editor.visible:
-			_status.text = "点击左右箭头试搭，按 Esc 退出"
+			_status.text = "点击试搭 · 在左侧拖动旋转 · Esc 退出" if _quick.visible else "点击左右箭头试搭，按 Esc 退出"
 		preview_requested.emit(_base)
 		return
 	var result := _model.submit("guest",_draft,true)
@@ -384,3 +425,70 @@ func _save() -> void:
 		dismiss()
 	else:
 		_failed(result)
+
+
+func _build_quick()->void:
+	_rng.randomize()
+	_button(_sheet,"quick","试搭",fast_open,130,18,60,36,14)
+	_quick.add_theme_stylebox_override("panel",_box(PAPER,PAPER))
+	_place(_quick,_sheet,16,60,382,497)
+	for i in 2:
+		_button(_quick,"tab"+str(i),["矿泉水","小屋"][i],_switch.bind(i),8+130*i,8,122,40,17)
+	_button(_quick,"random","随机搭配",_shuffle,268,8,106,40)
+	_button(_quick,"prevRoom","‹",_scope.bind(-1),8,58,46,36,21)
+	_button(_quick,"room","",_frame,62,58,258,36)
+	_button(_quick,"nextRoom","›",_scope.bind(1),328,58,46,36,21)
+	for i in 4:
+		_captions.append(_label(_quick,"",10,100+i*95,350,15,TEAL,true))
+		for j in 4:
+			_button(_quick,"option%d%d"%[i,j],"",_try_on.bind(i,j),8+92*j,135+i*95,88,48,15)
+	_quick.hide()
+
+func fast_open()->void:
+	if not visible:return
+	_slot=""
+	_fitting=false
+	_quick.show()
+	_switch(0)
+
+func _switch(page:int)->void:
+	_page=page
+	_turning=false
+	_refresh()
+	if page==0:_portrait()
+	else:_frame()
+
+func _try_on(row:int,col:int)->void:
+	_changes.merge(SETS[_page][row][3][col],true)
+	_refresh()
+
+func _shuffle()->void:
+	for row in SETS[_page]:
+		_changes.merge(row[3][_rng.randi_range(0,3)],true)
+	_refresh()
+
+func _refresh_quick()->void:
+	_buttons.closet.text="精细调色"
+	for i in 2:
+		_paint(_buttons["tab"+str(i)],TEAL if i==_page else SOFT,Color.WHITE if i==_page else TEAL,SOFT)
+	for key in ["prevRoom","room","nextRoom"]:_buttons[key].visible=_page==1
+	_buttons.room.text=Looks.ROOMS.get(_room,"全部九间")+"  ·  查看"
+	for i in 4:
+		var used:bool=i<SETS[_page].size()
+		var y:=100+i*95 if _page==1 else 74+i*121
+		_captions[i].position.y=y
+		_captions[i].text=SETS[_page][i][0] if used else "左右拖动看侧面 · 可与小屋一起保存"
+		if _page==1 and i==2:_captions[i].text+="  ·  仅替换已有地毯"
+		for j in 4:
+			var b:Button=_buttons["option%d%d"%[i,j]]
+			b.visible=used
+			if not used:continue
+			b.position.y=y+34
+			var row:Array=SETS[_page][i]
+			var patch:Dictionary=row[3][j]
+			var picked:=true
+			for key in patch:
+				if _selected(key)!=patch[key]:picked=false
+			var tint:=Color("#"+str(row[2][j])).lerp(Color.WHITE,0.64)
+			b.text=("✓ " if picked else "")+str(row[1][j])
+			_paint(b,TEAL if picked else tint,Color.WHITE if picked else INK,TEAL if picked else tint)

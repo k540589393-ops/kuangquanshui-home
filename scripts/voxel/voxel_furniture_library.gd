@@ -299,7 +299,7 @@ static func build_item(item_data: Dictionary, state: Dictionary = {}, style: Dic
 		"window":
 			return _build_window(state, style)
 		"rug":
-			return _build_rug(style)
+			return _build_rug({"base":style.rug} if style.has("rug") else style)
 		"souvenir_shelf":
 			return _build_souvenir_shelf(style)
 		"potted_plant":

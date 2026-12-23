@@ -83,6 +83,23 @@ class KitchenTests(unittest.TestCase):
             self.assertNotIn("ERROR:", log, log)
             self.assertIn("KITCHEN_PROBE_PASSED", log, log)
 
+    def test_restore_same_table_without_replaying_meal_or_seating_guest(self):
+        self.probe("""
+use("dining_table",{},"simple")
+assert(k.snapshot().dining.resident_seated)
+var prior:=FileAccess.get_sha256(PATH)
+k=Kitchen.new()
+k.setup(PATH,{},true)
+assert(k.snapshot().dining.resident_seated and FileAccess.get_sha256(PATH)==prior)
+assert(not k.check("dining_table",{},"simple").ok)
+assert(k.dining_action("guest",{"op":"dining","action":"sit","rev":k.snapshot().dining.rev}).ok)
+k=Kitchen.new()
+k.setup(PATH,{},true)
+assert(k.snapshot().dining.resident_seated and not k.snapshot().dining.guest_seated)
+reload_state()
+assert(not k.snapshot().dining.resident_seated)
+""")
+
     def test_partial_pour_and_cut_replay(self):
         self.probe("""
 var water={"op":"pour_water","cup":"measure","basin":"mix","amount":3,"revision":0}

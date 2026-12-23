@@ -62,9 +62,12 @@ func current(home) -> String:
 	var life=home.autonomy
 	if home.doorstep.active(): return "在桌面上"
 	if actor._is_walking:
+		if home.spot.moving():return "走向你点的位置"
 		if home.spot.doc.state=="walking": return "正在赴约"
 		if not home.http_bridge._crossing_id.is_empty(): return "正在穿门"
 		return "走动中"
+	var local:Array=home.spot.furniture.caption(actor)
+	if not local.is_empty():return local[1]
 	if not life._active_event_id.is_empty() and life._active_reached_target:
 		var kind: String=home.room_builder.get_item_config(life.current_item_id).get("type","")
 		var action:=Content.activity(actor,life,kind)

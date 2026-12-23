@@ -17,6 +17,7 @@ def check(root):
     var norm=pt/Vector2(1440,900)*10000
     main._wallpaper_click((int(norm.x)<<16)+int(norm.y))
     assert(h.visible and h.state=="menu" and h.context().is_empty(),str(pt))
+    h.play("more")
     assert(h.activate(h.get_global_transform()*h._button(0).get_center()))
     assert(h.context().kind=="wave" and not main.character.greeting_active())
     var last=h.rev

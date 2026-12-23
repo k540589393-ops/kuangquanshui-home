@@ -9,6 +9,8 @@ var _scroll := ScrollContainer.new()
 var _draft := TextEdit.new()
 var _hint: Label
 var _send: Button
+var _slip:Label
+var _flight:Tween
 var _font := SystemFont.new()
 
 
@@ -62,6 +64,15 @@ func _ready() -> void:
 	dim.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_child(dim)
 	add_child(_card)
+	_slip=Label.new()
+	_slip.text="  ✉   已投进信箱  "
+	_slip.mouse_filter=MOUSE_FILTER_IGNORE
+	_slip.add_theme_font_override("font",_font)
+	_slip.add_theme_font_size_override("font_size",18)
+	_slip.add_theme_color_override("font_color",Color("#19645f"))
+	_slip.add_theme_stylebox_override("normal",_paper(Color("#fff2c8"),Color("#dfa66c"),10))
+	if _slip:_slip.hide()
+	add_child(_slip)
 	_card.add_theme_stylebox_override("panel",_paper(Color("#fffcf2"),Color("#c6e1da"),20))
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation",10)
@@ -146,6 +157,20 @@ func _post() -> void:
 	_draft.clear()
 	_count()
 	_hint.text = "已投递，等她来取"
+	if _flight:_flight.kill()
+	_slip.scale=_card.scale
+	_slip.reset_size()
+	var extent:=_slip.size*_slip.scale
+	var start:=_send.get_global_rect().end-extent
+	var end:=_scroll.get_global_rect().get_center()-extent*.5
+	_slip.position=start
+	_slip.modulate.a=1.
+	_slip.show()
+	_flight=create_tween()
+	_flight.tween_property(_slip,"position",end,.44).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_flight.tween_interval(.55)
+	_flight.tween_property(_slip,"modulate:a",0.,.28)
+	_flight.tween_callback(_slip.hide)
 
 
 func _refresh() -> void:
@@ -176,6 +201,8 @@ func _refresh() -> void:
 func dismiss() -> void:
 	if not visible:
 		return
+	if _slip:_slip.hide()
+	if _flight:_flight.kill()
 	_box.changed.disconnect(_refresh)
 	_box = null
 	_draft.clear()

@@ -40,6 +40,7 @@ def check(root):
     main._toggle_ui_size()
     main.desktop_mode.set_mode(0)
     main._sync_desktop_toolbar()
+    main.play_dock.choose(6)
     main._side_action("size")
     assert(main.hud.reading_mode and main.desktop_toolbar.LABELS.size() == 7)
     var point = main.desktop_toolbar.get_global_transform() * Vector2(144,23)
@@ -48,6 +49,7 @@ def check(root):
     panel._draft.text = "PRIVATE_NOTE"
     panel._count()
     panel._post()
+    assert(panel._slip.visible and not panel._slip.text.contains("PRIVATE_NOTE"))
     for frame in 10:
         await process_frame
     assert(panel.get_global_rect().encloses(panel._card.get_global_rect()),str(panel.get_global_rect(),panel._card.get_global_rect()))

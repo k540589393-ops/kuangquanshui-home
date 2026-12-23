@@ -83,6 +83,7 @@ func run():
     print("TIME_OK")
     await shot("day")
     m._sync_desktop_toolbar()
+    m.play_dock.choose(6)
     var strip = m.cottage_views
     assert(strip.visible)
     assert(strip.activate(strip.get_global_transform()*Vector2(280,22)))

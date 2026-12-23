@@ -17,8 +17,8 @@ var doorstep
 var _key := ""
 
 
-func setup(initial: Dictionary) -> void:
-	ledger.setup("res://data/.kitchen/state.json", initial)
+func setup(initial: Dictionary, keep_seat:=false) -> void:
+	ledger.setup("res://data/.kitchen/state.json", initial, keep_seat)
 	if not ledger.snapshot().get("available", false):
 		return
 	var path := ProjectSettings.globalize_path(SESSION)

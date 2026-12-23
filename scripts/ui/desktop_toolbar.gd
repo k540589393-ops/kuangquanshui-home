@@ -22,7 +22,7 @@ func _ready() -> void:
 	_plate.set_corner_radius_all(17)
 	_plate.shadow_size = 5
 	_plate.shadow_color = Color("#19384c27")
-	size = Vector2(CELL*LABELS.size()+8,46)
+	size = Vector2(CELL*(LABELS.size()+1)+8,46)
 
 
 func sync(show_bar: bool, pinned: bool) -> void:
@@ -43,7 +43,7 @@ func activate(point: Vector2) -> bool:
 		return false
 	var local := get_global_transform().affine_inverse()*point
 	var col := floori((local.x-4)/CELL)
-	if col >= 0 and col < LABELS.size() and local.y >= 4 and local.y < size.y-4:
+	if col >= 0 and col <= LABELS.size() and local.y >= 4 and local.y < size.y-4:
 		selected.emit(col)
 	return true
 
@@ -56,9 +56,9 @@ func _gui_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	draw_style_box(_plate,Rect2(Vector2.ZERO,size))
-	for i in LABELS.size():
+	for i in LABELS.size()+1:
 		var x := 4+i*CELL
 		if i:
 			draw_line(Vector2(x,13),Vector2(x,33),Color("#cce3dc"),1.5)
-		Icons.draw(self,SYMBOLS[i],Vector2(x+7,12),1.45)
-		draw_string(_font,Vector2(x+31,29),LABELS[i],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#184b53"))
+		Icons.draw(self,"look" if i==7 else SYMBOLS[i],Vector2(x+7,12),1.45)
+		draw_string(_font,Vector2(x+31,29),"简洁" if i==7 else LABELS[i],HORIZONTAL_ALIGNMENT_LEFT,-1,17,Color("#184b53"))

@@ -17,6 +17,10 @@ def check(root):
     var place=main.character.global_position
     obj.sync_wall(0)
     assert(main._house.has_node("DoorBaskets/Basket_linen_rack"))
+    main._sync_desktop_toolbar()
+    assert(main.play_dock.visible)
+    main.play_dock.choose(6)
+    assert(main.desktop_toolbar.visible)
     main._desktop_action(6)
     var panel=main.workshop_panel.household
     assert(panel.visible and panel.rooms.size()==9 and panel.uid==uid)

@@ -7,6 +7,7 @@ var rev := -1
 var actions := []
 var page := 0
 var lines := PackedStringArray()
+var pulse:=0
 var pin := Vector2.INF
 var signature := []
 var heading := ""
@@ -55,16 +56,17 @@ func sync(home) -> void:
 	var room: Dictionary=home._house.neighbors.layouts.get(d.room,{})
 	var label: String=room.get("room_name",d.room)
 	var state: String="draft" if draft else d.state
-	var key:=[invite.doc.rev,d.room,d.cell,state,invite.error,home.room_builder.active_room_id,home.character._is_walking]
+	var key:=[invite.doc.rev,d.room,d.cell,d.get("purpose",""),state,invite.error,home.room_builder.active_room_id,home.character._is_walking]
 	if key!=signature:
 		if rev!=invite.doc.rev: page=0
 		rev=invite.doc.rev
 		signature=key
-		heading="地点邀请   ·   %s  (%d, %d)"%[label,d.cell[0]+1,d.cell[1]+1]
+		pulse=Time.get_ticks_msec()
+		heading="%s   ·   %s  (%d, %d)"%[{"sit":"沙发旁","read":"书柜旁","near":"家具旁"}.get(d.get("purpose",""),"地点邀请"),label,d.cell[0]+1,d.cell[1]+1]
 		lines.clear()
 		if draft:
-			status="她会在日常思考时看到，30 分钟有效"
-			actions=[["send","邀请她来这里"],["cancel","取消"]]
+			status="现在邀她过来，或留给她稍后考虑"
+			actions=[["local","邀她来"],["send","留邀请"],["cancel","取消"]]
 		else:
 			status=invite.STATES[state]
 			if state=="walking":
@@ -101,6 +103,7 @@ func sync(home) -> void:
 		var center: Vector3=home._house.neighbors.origins[d.room]-home._house.origin+Vector3(d.cell[0]+0.5,0.06,d.cell[1]+0.5)
 		if not home._camera.is_position_behind(center):
 			next=get_global_transform().affine_inverse()*home._camera.unproject_position(center)
+	if next.is_finite() and Time.get_ticks_msec()-pulse<1400:queue_redraw()
 	if pin!=next:
 		pin=next
 		queue_redraw()
@@ -134,6 +137,8 @@ func _gui_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	if pin.is_finite():
+		var p:=(Time.get_ticks_msec()-pulse)/1350.0
+		if p<1:draw_arc(pin,14+24*p,0,TAU,48,Color(TEAL,1-p),3,true)
 		draw_circle(pin,15,Color("#ffedaf99"))
 		draw_arc(pin,15,0,TAU,36,TEAL,2,true)
 		draw_line(pin,pin-Vector2(0,24),TEAL,3,true)
@@ -149,7 +154,7 @@ func _draw() -> void:
 			draw_string(font,Vector2(16,114+24*i),lines[4*page+i],HORIZONTAL_ALIGNMENT_LEFT,288,17,INK)
 	for i in actions.size():
 		var r:=_button(i)
-		var primary: bool=actions[i][0]=="send"
+		var primary: bool=actions[i][0]=="local"
 		chip.bg_color=TEAL if primary else Color("#def0e9")
 		draw_style_box(chip,r)
 		draw_string(font,r.position+Vector2(0,24),actions[i][1],HORIZONTAL_ALIGNMENT_CENTER,r.size.x,17,Color.WHITE if primary else TEAL)

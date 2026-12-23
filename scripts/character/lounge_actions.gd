@@ -35,7 +35,10 @@ func animate(a, delta: float) -> void:
 
 func _sit(a, sofa: Node3D, t: float, delta: float) -> void:
 	var body: Node3D = a._body_root
-	var seat := sofa.to_global(Vector3(-0.84,0.615,0.226))
+	var cushion:=-.84
+	if a._interact_room.get_item_config(a._interact_item_id).get("type")=="reading_sofa":
+		cushion=-.375 if sofa.to_local(a.global_position).x<0 else .375
+	var seat := sofa.to_global(Vector3(cushion,0.615,0.226))
 	if a.global_position.distance_to(seat) > 1.65:
 		clear()
 		return

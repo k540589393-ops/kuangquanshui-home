@@ -33,6 +33,7 @@ def check(root):
             if main.life_sidebar.get_global_rect().has_point(pt): continue
             if main._hit_cat(pt): continue
             var norm=pt/Vector2(1440,900)*10000
+            main.play_dock.choose(7)
             main._wallpaper_click((int(norm.x)<<16)+int(norm.y))
             if not spot.draft.is_empty():
                 assert(spot.draft.cell==[x,z] and spot.draft.room==target)
@@ -41,8 +42,8 @@ def check(root):
     assert(not spot.draft.is_empty(),str(target))
     var draft=spot.draft.duplicate(true)
     card.sync(main)
-    assert(card.visible and card.actions[0][0]=="send" and spot.context().is_empty())
-    assert(card.activate(card.get_global_transform()*card._button(0).get_center()))
+    assert(card.visible and card.actions[1][0]=="send" and spot.context().is_empty())
+    assert(card.activate(card.get_global_transform()*card._button(1).get_center()))
     var last=spot.doc.rev
     assert(spot.pending() and not spot.context().is_empty())
     if target==rid:

@@ -142,6 +142,11 @@ var _idle_sub_elapsed: float = 0.0
 var _idle_sub_duration: float = 4.5
 var _idle_last_picked: String = ""
 # A visual timer, independent of the shared simulation RNG and greeting state.
+# A brief visual reflex, separate from greeting history, navigation and decisions.
+var attention_kind:=""
+var _attention_target:=Vector3.ZERO
+var _attention_age:=0.0
+var _attention_next:={}
 var _glance_wait := 38.0
 var _glance_time := 0.0
 var _glance_pose := ""
@@ -1033,6 +1038,55 @@ func set_thought(bubble_text: String) -> void:
 		_thought_label.text = bubble_text if not _silent_display else ""
 
 
+func _attention_allowed()->bool:
+	return (_current_pose in ["idle","lounge_sit","inspect_low","window_gaze","computer_observe"] and not _is_walking and not quiet_rest
+		and not _private_use and not _silent_display and not _lip_sync_active and not greeting_active()
+		and not frozen_motion and not bed_motion.bound() and desktop_display==null
+		and facility_op.is_empty() and tool_step.is_empty() and _kitchen_op.is_empty()
+		and is_visible_in_tree() and rest_weight<=0 and _glance_time<=0)
+
+
+func notice_touch(kind:String,target:Vector3)->bool:
+	if not _attention_allowed() or not target.is_finite():return false
+	# Follow quick pointing changes without replaying or extending the gesture.
+	if not attention_kind.is_empty() and kind==attention_kind:
+		_attention_target=target
+		return true
+	if kind not in ["floor","wave","touch","lean","point"] or _anim_time<_attention_next.get(kind,0.):return false
+	_attention_next[kind]=_anim_time+1.65
+	_attention_target=target
+	attention_kind=kind
+	_attention_age=0
+	return true
+
+
+func _touch_pose(delta:float)->void:
+	_attention_age+=delta
+	if _attention_age>=1.32 or not _attention_allowed():
+		attention_kind=""
+		return
+	var t:=_attention_age
+	var amount:=smoothstep(0,.17,t)*(1.-smoothstep(.81,1.32,t))
+	var line:=_head_pivot.get_parent_node_3d().global_basis.inverse()*(_attention_target-_head_pivot.global_position)
+	var yaw:=clampf(atan2(line.x,line.z),-1.1,1.1)
+	var pitch:=clampf(-atan2(line.y,maxf(.01,Vector2(line.x,line.z).length())),-.49,.53)
+	var floor_touch:=attention_kind=="floor"
+	var tilt:=(-.08*yaw if floor_touch else .16*sin(3.2*t))
+	_head_pivot.rotation=_head_pivot.rotation.lerp(Vector3(pitch,yaw*.85,tilt),amount)
+	_body_root.rotation.y+=yaw*.15*amount
+	if floor_touch:
+		_body_root.rotation.x+=.07*amount
+	elif attention_kind in ["lean","point"] and _current_pose=="idle" and not (is_instance_valid(_held_picture) and _held_picture.visible):
+		var bend:=attention_kind=="lean"
+		_body_root.rotation.x+=(.18 if bend else .04)*amount
+		var arm:=_right_arm if line.x>=0 else _left_arm
+		var angle:=.48 if bend else 1.16
+		arm.rotation=arm.rotation.lerp(Vector3(-angle,yaw,.23 if line.x>=0 else -.23),amount)
+	elif attention_kind=="wave" and _current_pose!="lounge_sit" and not (is_instance_valid(_held_picture) and _held_picture.visible):
+		var lift:=smoothstep(.06,.31,t)*(1.-smoothstep(.74,1.21,t))
+		_right_arm.rotation=_right_arm.rotation.lerp(Vector3(-.25,0,2.05+.22*sin(12*t)),lift)
+
+
 func _screen_glance(delta: float) -> void:
 	if quiet_rest: return
 	_glance_wait -= delta
@@ -1080,7 +1134,7 @@ func _process(delta: float) -> void:
 		_animate_limbs(delta)
 		_update_face_expression()
 		if not bed_motion.bound():
-			_is_walking=not _path.is_empty()
+			_is_walking=_path_idx<_path.size()
 			_current_pose="walk" if _is_walking else "idle"
 			if not _is_walking: arrived_at_destination.emit()
 		return
@@ -1143,7 +1197,8 @@ func _process(delta: float) -> void:
 	else:
 		_animate_limbs(delta,travelled,wrapf(rotation.y-previous_yaw,-PI,PI))
 	_update_face_expression()
-	_screen_glance(delta)
+	if attention_kind.is_empty(): _screen_glance(delta)
+	else: _touch_pose(delta)
 	if greeting_active():
 		_apply_express_overlay(delta)
 	if desktop_display!=null and _current_pose=="idle":
@@ -1413,6 +1468,25 @@ func _by_whale(delta:float) -> void:
 		if _seat_seen and enter<.02 and elapsed>4.5 and _contact_offset.length()<.08: facility_contact=true
 
 
+func _browse_furniture(delta:float)->void:
+	if _interact_room==null:return
+	var kind:String=_interact_room.get_item_config(_interact_item_id).get("type","")
+	var t:=_anim_time-_counter_started
+	if kind=="wardrobe":
+		Gesture.dressing(self,t,delta)
+		return
+	var weight:=smoothstep(.15,1.18,t)*(1.-smoothstep(3.5,4.8,t))
+	var aim:=_interact_room.get_item_world_center(_interact_item_id)-global_position
+	var reach:=Vector3(aim.x,0,aim.z).limit_length(.71)
+	var height:float={"tool_wall":1.04,"display_case":.91,"paint_bench":.76,"potted_plant":.53,"storage_box":.46}.get(kind,.75)
+	var arc:=sin(PI*smoothstep(1.32,3.27,t))
+	var sweep:=sin(4.*t)*.063 if kind=="paint_bench" else .12*arc
+	var point:=global_position+reach+Vector3.UP*(height+.048*arc)+global_basis.x.normalized()*sweep
+	Gesture.reach(self,point,weight,delta,kind in ["storage_box","custom"])
+	_head_pivot.rotation.y=-.15*arc
+	if kind=="paint_bench":_right_arm.rotation.z+=.095*cos(4.*t)*weight
+
+
 func _use_piece(delta: float) -> void:
 	var elapsed := _anim_time-_counter_started
 	if preload("res://scripts/integrations/furniture_controls.gd").animate(self,elapsed,delta): return
@@ -1667,7 +1741,7 @@ func _animate_limbs(delta: float = 0.016, travelled := 0.0, turn := 0.0) -> void
 	_pose_targets(delta)
 	if _motion != null:
 		_motion.pose(self,delta,travelled,turn)
-	if _book_prop and _book_prop.visible and not facility_op.is_empty() and _current_pose in ["read","diary_read"]:
+	if _book_prop and _book_prop.visible and (not facility_op.is_empty() or _interact_mode=="local_read") and _current_pose in ["read","diary_read"]:
 		Gesture.align_pages(self)
 	var resting:=quiet_rest and not _is_walking and not greeting_active() and _current_pose in ["idle","lounge_sit"]
 	rest_weight=move_toward(rest_weight,1. if resting else 0.,delta*1.75)
@@ -1990,7 +2064,7 @@ func _pose_targets(delta: float) -> void:
 					_left_arm.rotation=Vector3(-1.04,0,.24)*reach
 					_right_arm.rotation.z=.18*sin(elapsed*8)*reach
 		"read":
-			if not facility_op.is_empty():
+			if not facility_op.is_empty() or _interact_mode=="local_read":
 				_read_page(delta)
 				return
 			# Holding visible open BookProp with periodic gentle page turn
@@ -2037,6 +2111,9 @@ func _pose_targets(delta: float) -> void:
 			_head_pivot.rotation.x = -0.16
 			_head_pivot.rotation.y = sin(_anim_time * 0.9) * 0.14
 		"inspect_low":
+			if facility_op=="local_reach":
+				_browse_furniture(delta)
+				return
 			if facility_op in preload("res://scripts/integrations/home_pieces.gd").LABELS:
 				preload("res://scripts/integrations/home_pieces.gd").animate(self,_anim_time-_counter_started,delta)
 				return

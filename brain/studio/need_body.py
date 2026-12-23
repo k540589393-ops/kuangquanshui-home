@@ -119,10 +119,8 @@ def remember_use(state, record):
         state["pending"][did]["meal_managed"] = True
 
 
-def _meal_outbox(base, pending, isolated):
-    """Read only the bounded recovery receipts committed with plate consumption."""
-    if not any(m.get("meal_managed") is True for m in pending.values()):
-        return
+def _kitchen_receipts(base, key, isolated):
+    """Only accept receipts committed in the same ledger write as consumption."""
     path = base / ".kitchen" / "state.json"
     if base.is_symlink() or path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return
@@ -142,7 +140,7 @@ def _meal_outbox(base, pending, isolated):
         return
     if not isinstance(ledger, dict) or not number(ledger.get("version")) or ledger["version"] != 1:
         return
-    rows, used = ledger.get("meal_outbox"), ledger.get("used")
+    rows, used = ledger.get(key), ledger.get("used")
     if not isinstance(rows, list) or not isinstance(used, dict):
         return
     for item in rows[-64:]:
@@ -156,16 +154,50 @@ def _meal_outbox(base, pending, isolated):
             if not isinstance(event, dict) or event.get("isolated") is not isolated:
                 continue
             did = event.get("decision_id")
-            if not isinstance(did, str) or did not in pending:
-                continue
-            arm = pending[did]
-            if (arm.get("meal_managed") is True and arm["item"] == "dining_table"
-                    and arm["room_id"] == event.get("room_id") and arm["since"] == event.get("pending_since")
-                    and used.get(hashlib.sha256(did.encode("utf-8")).hexdigest()) is True
+            if (isinstance(did, str) and used.get(hashlib.sha256(did.encode()).hexdigest()) is True
                     and event.get("status") == "completed"):
                 yield event
         except (ValueError, RecursionError):
             continue
+
+
+def _meal_outbox(base, pending, isolated):
+    """Read only the bounded recovery receipts committed with plate consumption."""
+    if not any(m.get("meal_managed") is True for m in pending.values()):
+        return
+    for event in _kitchen_receipts(base, "meal_outbox", isolated):
+        arm = pending.get(event["decision_id"])
+        if (arm and arm.get("meal_managed") is True and arm["item"] == "dining_table"
+                and arm["room_id"] == event.get("room_id") and arm["since"] == event.get("pending_since")):
+            yield event
+
+
+def settle_taps(state, base, now):
+    """Keep local meals separate from autonomous events and their armed decisions."""
+    if "satiety" not in state.get("enabled", ()) or not state.get("since", {}).get("satiety"):
+        return False
+    changed = False
+    for ev in _kitchen_receipts(base, "tap_meals", state["isolated"]):
+        key = ev["decision_id"]
+        amount = ev.get("meal_satiety")
+        if (not key.startswith("tap-") or key != ev.get("event_id") or key in state.get("tap_settled", ())
+                or ev.get("mode") != state.get("policy", {}).get("mode", "optional")
+                or ev.get("source") != "player_click" or ev.get("pending_since") != state["since"]["satiety"]
+                or ev.get("item") != "dining_table" or ev.get("actual") != "eat" or ev.get("requested") != "eat"
+                or ev.get("contact") is not True or ev.get("reached_target") is not True
+                or not _cell(ev.get("target")) or ev["target"] != ev.get("landed")
+                or not number(amount) or amount not in (10, 20, 40)):
+            continue
+        try:
+            if not (dt.datetime.fromisoformat(ev["pending_since"]) <= dt.datetime.fromisoformat(ev["started"])
+                    <= dt.datetime.fromisoformat(ev["ended"]) <= now):
+                continue
+        except (TypeError, ValueError, KeyError):
+            continue
+        state["values"]["satiety"] = bounded(state["values"]["satiety"] + amount)
+        state["tap_settled"] = (state.get("tap_settled", []) + [key])[-128:]
+        changed = True
+    return changed
 
 
 def _terminal_events(base, pending, isolated):
@@ -192,6 +224,7 @@ def _terminal_events(base, pending, isolated):
 
 
 def settle(state, base, now):
+    settle_taps(state, base, now)
     pending = state["pending"]
     if not pending:
         return

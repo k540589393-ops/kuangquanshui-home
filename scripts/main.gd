@@ -41,6 +41,8 @@ var _public_view := false
 var _wallpaper_active := false
 var spot := preload("res://scripts/integrations/spot_invite.gd").new()
 var handplay := preload("res://scripts/ui/handplay.gd").new()
+var fixture_bubble:=preload("res://scripts/ui/fixture_bubble.gd").new()
+var play_dock:=preload("res://scripts/ui/play_dock.gd").new()
 var spot_card := preload("res://scripts/ui/spot_card.gd").new()
 var life_sidebar := preload("res://scripts/ui/life_sidebar.gd").new()
 var desktop_toolbar := preload("res://scripts/ui/desktop_toolbar.gd").new()
@@ -165,6 +167,8 @@ func _ready() -> void:
 	life_sidebar.live_view=preload("res://scripts/ui/life_now.gd").new()
 	life_sidebar.add_child(life_sidebar.live_view)
 	kitchen_layer.add_child(life_sidebar)
+	kitchen_layer.add_child(play_dock)
+	kitchen_layer.add_child(fixture_bubble)
 	kitchen_layer.add_child(spot_card)
 	kitchen_layer.add_child(handplay)
 	life_sidebar.selected.connect(_side_action)
@@ -193,6 +197,10 @@ func _ready() -> void:
 	appearance_panel.preview_requested.connect(_preview_appearance)
 	appearance_panel.closed.connect(_close_appearance)
 	appearance_panel.frame_requested.connect(_frame_appearance)
+	appearance_panel.turned.connect(func(delta:float):
+		if _fitting_camera.is_empty() or not _can_offer_appearance(): return
+		_orbit_yaw=wrapf(_orbit_yaw+delta,-180.,180.)
+		_update_camera_transform())
 	_set_public_view("--audience" in OS.get_cmdline_user_args())
 	_visual_style = "classic" if "--classic" in OS.get_cmdline_user_args() else "upgraded"
 	VoxelFurnitureLibrary.visual_style = _visual_style
@@ -396,12 +404,15 @@ func _sync_desktop_toolbar() -> void:
 	var allowed := _can_view_need_panel(true) and character.visible and not _return_to_wallpaper \
 			and not kitchen_panel.visible and not lounge_panel.visible and not appearance_panel.visible and not workshop_panel.visible and not art_panel.visible and not company_panel.visible and not goal_panel.visible and not api_panel.visible and not foyer_panel.visible \
 			and not (activity_view.visible and activity_view.expanded) and not (hud.need_panel.visible and not hud.need_panel.pinned)
-	desktop_toolbar.sync(allowed, _wallpaper_active)
 	life_sidebar.sync(allowed,self)
+	play_dock.sync(self,allowed)
+	hud.compact(play_dock.visible or appearance_panel.visible)
+	desktop_toolbar.sync(allowed and not play_dock.visible, _wallpaper_active)
 	spot_card.sync(self)
 	handplay.sync(self)
-	cottage_views.sync(allowed,self)
-	home_clock.sync(cottage_views, _uses_local_light())
+	fixture_bubble.sync(self)
+	cottage_views.sync(allowed and not play_dock.visible,self)
+	home_clock.sync(play_dock if play_dock.visible else cottage_views, _uses_local_light())
 
 
 func _cottage_action(choice: String) -> void:
@@ -423,6 +434,10 @@ func _cottage_action(choice: String) -> void:
 
 func _desktop_action(index: int) -> void:
 	_sync_desktop_toolbar()
+	if desktop_toolbar.visible and index==7:
+		play_dock.simple=true
+		_sync_desktop_toolbar()
+		return
 	if desktop_toolbar.visible and index in [0,1,2,3,4,5,6]:
 		_on_tray_menu_id_pressed([KITCHEN_MENU,FOYER_MENU,ART_MENU,WORKSHOP_MENU,DESK_MENU,BOOKS_MENU,HOME_MENU][index])
 		_sync_desktop_toolbar()
@@ -458,21 +473,24 @@ func _wallpaper_click(packed: int) -> void:
 	if resident_screen.blocked or not _wallpaper_active or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active:
 		return
 	var point := Vector2((packed >> 16) & 0xFFFF, packed & 0xFFFF) * get_viewport().get_visible_rect().size / 10000.0
-	if handplay.activate(point) or spot_card.activate(point) or desktop_toolbar.activate(point) or life_sidebar.activate(point) or cottage_views.activate(point) or home_clock.activate(point):
+	if handplay.activate(point) or spot_card.activate(point) or fixture_bubble.activate(point) or play_dock.activate(point) or desktop_toolbar.activate(point) or life_sidebar.activate(point) or cottage_views.activate(point) or home_clock.activate(point):
 		return
 	if audience_panel.visible and audience_panel.handle_desktop_click(point):
 		return
 	if activity_view.visible and (activity_view.expanded or activity_view._card_rect.has_point(point)):
 		activity_view._handle_click_at(point)
 		return
+	fixture_bubble.close()
+	var armed:=play_dock.disarm()
 	if _hit_cat(point):
-		_toggle_lounge()
+		_tap_cat()
 		return
 	if _open_entry_at(point): return
 	if _open_basket_at(point): return
 	if life_bubble.activate(point,true): return
-	if character.hit_character(point) and handplay.open(): return
-	spot.select_at(point)
+	if character.hit_character(point) and handplay.tap(): return
+	if not armed and spot.pick_fixture(point,true): return
+	spot.select_at(point,not armed)
 
 
 func _can_move_camera() -> bool:
@@ -673,7 +691,9 @@ func _setup_systems() -> void:
 			if char_grid.size() == 2:
 				var target_cell := pathfinder.find_nearest_walkable(Vector2i(int(char_grid[0]), int(char_grid[1])))
 				character.global_position = Vector3(float(target_cell.x) + 0.5, 0.0, float(target_cell.y) + 0.5)
-			autonomy._persist_active_decision()
+			# A local walk already updates world_index. Never attribute its
+			# doorway or destination to an earlier completed creative turn.
+			if spot.local_token.is_empty():autonomy._persist_active_decision()
 	)
 	if DisplayServer.get_name() != "headless":
 		http_bridge.start_server()
@@ -1006,7 +1026,11 @@ func _setup_kitchen() -> void:
 	if not initial.has("seed"):
 		initial.seed = ("矿泉水/1/" + str(brain.get("persona_summary", ""))).sha256_text()
 	autonomy.kitchen = KitchenSession.new()
-	autonomy.kitchen.setup(initial)
+	# A confirmed, completed meal may still have a valid resident seat.
+	var item:=room_builder.get_item_config(autonomy.current_item_id)
+	var keep:bool=(item.get("type")=="dining_table" and autonomy.active_decision_status=="completed"
+		and spot._same_cell(item.get("interact_cell"),[floori(character.global_position.x),floori(character.global_position.z)]))
+	autonomy.kitchen.setup(initial,keep)
 	autonomy.kitchen.ledger.changed.connect(_refresh_kitchen, CONNECT_DEFERRED)
 	_refresh_kitchen()
 
@@ -1213,7 +1237,7 @@ func _toggle_ui_size() -> void:
 		_tray_menu.set_item_checked(_tray_menu.get_item_index(UI_SCALE_MENU),enlarge)
 
 
-func _toggle_appearance() -> void:
+func _toggle_appearance(quick:=false) -> void:
 	if company_panel.visible or goal_panel.visible or api_panel.visible or foyer_panel.visible or art_panel.visible or workshop_panel.visible:
 		return
 	if appearance_panel.visible:
@@ -1235,6 +1259,7 @@ func _toggle_appearance() -> void:
 	_orbit_button = MOUSE_BUTTON_NONE
 	_is_dragging_window = false
 	appearance_panel.present(appearance, _view_room if _view_room in Looks.ROOMS else room_builder.active_room_id)
+	if quick: appearance_panel.fast_open()
 
 
 func _frame_appearance(rid: String) -> void:
@@ -1444,6 +1469,7 @@ func _check_need_panel() -> void:
 		life_bubble.clear()
 		# Visibility changes can occur after this frame's main UI update.
 		desktop_toolbar.hide()
+		play_dock.hide()
 		cottage_views.hide()
 		home_clock.hide()
 		life_sidebar.hide()
@@ -1568,9 +1594,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					var mouse_screen := DisplayServer.mouse_get_position()
 					_drag_window_offset = mouse_screen - DisplayServer.window_get_position()
 			elif mb.pressed:
+				if mb.double_click and play_dock.visible: return
 				if _hit_cat(mb.position):
 					if not mb.double_click:
-						_toggle_lounge()
+						_tap_cat()
 					get_viewport().set_input_as_handled()
 					return
 				if life_bubble.hit(mb.position):
@@ -1579,7 +1606,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 				if _is_live_mode and autonomy.recording_allowed and character.hit_character(mb.position):
-					if not mb.double_click and not handplay.open() and not _house.active:
+					if not mb.double_click and not handplay.tap() and not _house.active:
 						autonomy.greet_viewer(true)
 					get_viewport().set_input_as_handled()
 				else:
@@ -1588,6 +1615,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _is_dragging_window:
 		var mouse_screen := DisplayServer.mouse_get_position()
 		DisplayServer.window_set_position(mouse_screen - _drag_window_offset)
+
+
+func _tap_cat()->void:
+	if play_dock.visible:
+		fixture_bubble.close()
+		handplay.dismiss_light()
+		play_dock.choose(1)
+	else:_toggle_lounge()
 
 
 func _hit_cat(screen_pos: Vector2) -> bool:
@@ -1618,25 +1653,34 @@ func _open_basket_at(point:Vector2) -> bool:
 		var bounds:=AABB(Vector3(-0.30,0.04,0),Vector3(0.60,0.45,0.23))
 		if bounds.intersects_ray(local,direction)==null: continue
 		var uid:String=basket.get_meta("rack","")
-		if objects.fixtures().get(uid,{}).get("role")!="linen": continue
+		var f:Dictionary=objects.fixtures().get(uid,{})
+		if f.get("role")!="linen": continue
+		for it in _house.neighbors.layouts[f.room_id].items:
+			if it.id==f.item_id and fixture_bubble.present(f.room_id,it,true):return true
 		_toggle_workshop(uid)
 		return true
 	return false
 
 
 func _try_pick_item(screen_pos: Vector2) -> void:
+	fixture_bubble.close()
+	var armed:=play_dock.disarm()
 	if _hit_cat(screen_pos):
-		_toggle_lounge()
+		_tap_cat()
 		return
 	if _open_entry_at(screen_pos): return
 	if _open_basket_at(screen_pos): return
+	if armed:
+		spot.select_at(screen_pos,false)
+		return
 	var from := _camera.project_ray_origin(screen_pos)
 	var dir := _camera.project_ray_normal(screen_pos)
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(from, from + dir * _camera.far)
 	var hit := space.intersect_ray(query)
 	if hit.is_empty():
-		spot.select_at(screen_pos)
+		if spot.pick_fixture(screen_pos):return
+		if spot.select_at(screen_pos,true):return
 		if room_builder.use_connected_shell and _zone_anchor.is_empty():
 			var rid := _house.floor_at(from, dir)
 			if not rid.is_empty():
@@ -1649,6 +1693,13 @@ func _try_pick_item(screen_pos: Vector2) -> void:
 	if collider != null and collider.has_meta("item_id"):
 		var item_id := str(collider.get_meta("item_id"))
 		var cfg := room_builder.get_item_config(item_id)
+		if spot.can_use(room_builder.active_room_id,cfg):
+			spot.by_fixture(room_builder.active_room_id,cfg)
+			return
+		if cfg.get("type")=="rug":
+			spot.select_at(screen_pos,true)
+			return
+		if fixture_bubble.tap(room_builder.active_room_id,cfg):return
 		if cfg.get("type") in ["shower","washbasin"]:
 			_open_desk("linen")
 			return
@@ -1721,6 +1772,7 @@ func _enter_initial_wallpaper_mode() -> void:
 func _set_public_view(active: bool) -> void:
 	_public_view = active
 	if active:
+		play_dock.hide()
 		cottage_views.hide()
 		home_clock.hide()
 		life_sidebar.hide()

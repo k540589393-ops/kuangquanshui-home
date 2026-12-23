@@ -84,10 +84,10 @@ func run():
 	check_framing()
 	for p in house._corners:
 		assert(main._camera.unproject_position(p - house.origin).y < panel.position.y)
-	# A floor click navigates the view. It never asks the actor to go anywhere.
+	# Disconnected floor taps keep the overview and never create invitations.
 	var kitchen_point = house.neighbors.origins.kitchen + Vector3(2.5,0,3.5) - house.origin
 	main._try_pick_item(main._camera.unproject_position(kitchen_point))
-	assert(main._view_room == "kitchen")
+	assert(main._view_room.is_empty() and main.spot.draft.is_empty() and not main.spot.moving())
 	assert(house.floor_at(Vector3(-50,1,-50), Vector3.DOWN) == "")
 	assert(house.floor_at(Vector3(0,1,0), Vector3.UP) == "")
 	main._on_tray_menu_id_pressed(main.NEED_STRIP_MENU)

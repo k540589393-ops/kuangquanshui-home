@@ -1,7 +1,7 @@
 extends Control
 
 # A visitor's gesture is ephemeral. No scheduler wake, movement, inventory or needs writes.
-const LABEL := {"wave":"挥手","flower":"送纸花","game":"猜拳","rock":"石头","scissors":"剪刀","paper":"布",
+const LABEL := {"heart":"比心","five":"击掌","more":"等回应","wave":"挥手","flower":"送纸花","game":"猜拳","rock":"石头","scissors":"剪刀","paper":"布",
 	"back":"返回","cancel":"撤回","hide":"收起","close":"关闭","again":"再来一次",
 	"nod":"点头","glance":"看过来","tilt":"歪头","pass":"这次先不了","accept":"收下纸花"}
 const HANDS := ["rock","scissors","paper"]
@@ -17,7 +17,11 @@ var hand := ""
 var title := ""
 var lines := []
 var actions := []
+var spoken:=""
+var _drawn:=""
+var _dice:=RandomNumberGenerator.new()
 var burst := 0
+var quick:=false
 var answer_hand:=""
 var token:Node3D
 var previous := Rect2()
@@ -27,6 +31,7 @@ var chip := StyleBoxFlat.new()
 
 
 func _ready() -> void:
+	_dice.randomize()
 	hide()
 	font.font_names=PackedStringArray(["PingFang SC","Noto Sans CJK SC"])
 	paper.bg_color=Color("#fffdf5")
@@ -48,8 +53,8 @@ func mask_preview(img: Image) -> void:
 	img.fill_rect(box.intersection(Rect2i(Vector2i.ZERO,img.get_size())),Color("#ebf4ef"))
 
 
-func allowed() -> bool:
-	return (home!=null and home.spot.permitted() and home.company.mode!="dnd"
+func allowed(redirect:=false) -> bool:
+	return (home!=null and home.spot.permitted(redirect) and home.company.mode!="dnd"
 		and home._can_view_need_panel(true) and not home.character._private_use
 		and not home.character._silent_display and home.room_builder.active_room_id!="bathroom"
 		and not home.objects.quiet()
@@ -58,10 +63,11 @@ func allowed() -> bool:
 
 func _show(stage: String, heading: String, detail: String, choices: Array) -> void:
 	_release()
+	spoken=""
 	state=stage
 	title=heading
 	lines=[]
-	for para in detail.split("\n"):
+	for para in detail.split("\n",false):
 		var line:=""
 		for ch in para:
 			if font.get_string_size(line+ch,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x>292:
@@ -75,18 +81,77 @@ func _show(stage: String, heading: String, detail: String, choices: Array) -> vo
 	queue_redraw()
 
 
+func dismiss_light()->void:
+	if state=="menu" or (quick and state=="reply"):
+		_release()
+		quick=false
+		state="closed"
+		hide()
+
+func tap()->bool:
+	if not allowed():return false
+	home.fixture_bubble.close()
+	dismiss_light()
+	if state!="closed":return open()
+	quick=true
+	var noticed:bool=home.play_dock.notice("wave")
+	_show("menu","挥挥手" if noticed else "和矿泉水打个招呼","",["heart","five","flower","game","more","close"])
+	return true
+
+
 func open() -> bool:
 	if not allowed() or not home.life_sidebar.visible: return false
+	if state=="closed":
+		quick=false
+		home.play_dock.notice("touch")
 	if state in ["small","waiting"]:
 		_wait()
 	elif state!="reply":
-		_show("menu","和矿泉水打个招呼","选个动作，她可以随时回应。",["wave","flower","game","close"])
+		_show("menu","和矿泉水打个招呼","轻互动会立即回应，忙时不打断。",["wave","heart","five","flower","game","more","close"])
 	return true
 
 
 func _wait() -> void:
 	var status: String="你出了"+LABEL[hand]+" · 已藏好" if kind=="game" else ("你送出了一朵纸花" if kind=="flower" else "你挥了挥手")
 	_show("waiting",status,"等她有空再看，15 分钟内有效。",["hide","cancel"])
+
+
+# The game hand is chosen before the visitor can press a move. This local
+# animation has no decision ID, dialogue, model context or persistent effect.
+func play(op:String)->void:
+	if not allowed() or op not in actions:return
+	home.play_dock.clear_receipt()
+	if state in ["menu","round"]:quick=true
+	if op=="more":
+		quick=false
+		_show("deliberate","留给她有空时回应","她可以忽略，也可以自己决定回应。",["wave","flower","game","back"])
+		return
+	if op in ["back","close","again","hide","cancel"] or state not in ["menu","round"]:
+		act(op)
+		return
+	if op=="game":
+		if not home.spot._free(false) or home.spot.doc.state=="walking":
+			_show("reply","稍后再玩","她正在忙，没有打断她。",["again","close"])
+			return
+		_drawn=HANDS[_dice.randi_range(0,2)]
+		_show("round","猜拳 · 选一个手势","她已藏好手势，选好就揭晓。",HANDS+["back"])
+		return
+	if op=="wave":
+		var noticed:bool=home.play_dock.notice("wave")
+		_show("reply","打个招呼","挥挥手" if noticed else "她正在忙，没有打断她。",["again","close"])
+		return
+	if not home.spot._free(false) or home.spot.doc.state=="walking":
+		_show("reply","稍后再玩","她正在忙，没有打断她。",["again","close"])
+		return
+	home.character.attention_kind=""
+	if op in HANDS and _drawn in HANDS:
+		var diff:=posmod(HANDS.find(_drawn)-HANDS.find(op),3)
+		_show("reply",["平局","你赢了","她赢了"][diff],"你出%s，她出%s"%[LABEL[op],LABEL[_drawn]],["again","close"])
+		answer_hand=_drawn
+		_drawn=""
+	elif op in ["heart","five","flower"]:
+		_show("reply",{"heart":"一起比心","five":"隔空击掌","flower":"一朵小纸花"}[op],"",["again","close"])
+		answer_hand="accept" if op=="flower" else op
 
 
 func act(op: String) -> void:
@@ -104,6 +169,7 @@ func act(op: String) -> void:
 			_show("small","等她回应","",[])
 		_:
 			rev+=1
+			quick=false
 			hand=op if op in HANDS else ""
 			kind="game" if not hand.is_empty() else op
 			until=Time.get_ticks_msec()+900000
@@ -131,17 +197,20 @@ func answer(order: Dictionary, decision: String) -> bool:
 		text="你出%s，她出%s"%[LABEL[hand],LABEL[op]]+("\n"+text if not text.is_empty() else "")
 	elif op!="say":
 		heading="她的回应 · "+LABEL[op]
+	home.character.attention_kind=""
 	rev+=1
 	_show("reply",heading,text,["again","close"])
+	spoken=order.get("text","").strip_edges()
 	if op in HANDS or op=="accept":
 		answer_hand=op
-	if op in ["wave","nod","tilt","glance"] and not home.character.greeting_active():
+	if op in ["wave","nod","tilt","glance"] and not home.character.greeting_active() and not home.character._is_walking and home.character._current_pose in ["idle","lounge_sit"] and not home.character.quiet_rest:
 		home.character.express_to_observer(op,"","handplay",2.5)
 	return true
 
 
 func sync(main) -> void:
 	home=main
+	if quick and Time.get_ticks_msec()-burst>(2700 if state=="reply" else 5200):dismiss_light()
 	if state in ["small","waiting"] and Time.get_ticks_msec()>=until:
 		_show("expired","这次互动已结束","没有收到回应。",["again","close"])
 		return
@@ -151,22 +220,25 @@ func sync(main) -> void:
 		return
 	if not answer_hand.is_empty(): _gesture.call_deferred()
 	var screen:=get_viewport_rect().size
-	size=Vector2(154,46) if state=="small" else Vector2(332,106+24*lines.size())
+	size=Vector2(154,46) if state=="small" else Vector2(332,106+24*lines.size()+(44 if actions.size()>4 else 0))
 	var z:=minf(home.life_sidebar.scale.x,minf((screen.x-20)/size.x,(screen.y-20)/size.y))
 	scale=Vector2.ONE*z
 	var extent:=size*z
 	var end:=screen-extent-Vector2(10,10)
+	if home.play_dock.visible: end.y=maxf(10,home.play_dock.position.y-extent.y-88)
 	position=Vector2(end.x, end.y)
 	var side: Rect2=home.life_sidebar.get_global_rect()
-	position.x=clampf(side.position.x-extent.x-14,10,end.x)
+	position.x=10 if home.play_dock.visible else clampf(side.position.x-extent.x-14,10,end.x)
 	if home.spot_card.visible and home.spot_card.get_global_rect().intersects(Rect2(position,extent)):
 		position.x=10
 	if Time.get_ticks_msec()-burst<1200: queue_redraw()
 
 
 func _button(i: int) -> Rect2:
-	var w:=(size.x-24)/actions.size()
-	return Rect2(14+i*w,size.y-50,w-4,37)
+	var top:=actions.size()>4 and i<4
+	var count:=4 if top else (actions.size()-4 if actions.size()>4 else actions.size())
+	var w:=(size.x-24)/count
+	return Rect2(14+(i%4)*w,size.y-50-(44 if top else 0),w-4,37)
 
 
 func activate(point: Vector2) -> bool:
@@ -175,14 +247,14 @@ func activate(point: Vector2) -> bool:
 	var p:=get_global_transform().affine_inverse()*point
 	for i in actions.size():
 		if _button(i).has_point(p):
-			act(actions[i])
+			play(actions[i])
 			break
 	return true
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
-		if activate(event.global_position): accept_event()
+		if event.double_click or activate(event.global_position): accept_event()
 
 
 func _release() -> void:
@@ -197,10 +269,28 @@ func _gesture() -> void:
 	if answer_hand.is_empty(): return
 	var a=home.character
 	var t:float=(Time.get_ticks_msec()-burst)*.001
-	if not is_visible_in_tree() or not allowed() or t>=2.25 or state!="reply" or a._current_pose not in ["idle","lounge_sit"] or a.quiet_rest or a.greeting_active() or a._is_walking:
+	if not is_visible_in_tree() or not allowed() or t>=2.25 or state!="reply" or a._current_pose not in ["idle","lounge_sit","inspect_low","window_gaze","computer_observe"] or a.quiet_rest or a.greeting_active() or a._is_walking:
 		_release()
 		return
 	var art=preload("res://scripts/voxel/home_pieces.gd")
+	if answer_hand in ["heart","five"]:
+		var weight:=smoothstep(0,.3,t)*(1.-smoothstep(1.66,2.24,t))
+		if answer_hand=="five":
+			a._right_arm.rotation=a._right_arm.rotation.lerp(Vector3(-1.55-.50*sin(PI*clampf((t-.24)/.62,0,1)),0,.54),weight)
+			a._head_pivot.rotation.z=.1*weight
+		else:
+			a._right_arm.rotation=a._right_arm.rotation.lerp(Vector3(-1.39,0,-.53),weight)
+			a._left_arm.rotation=a._left_arm.rotation.lerp(Vector3(-1.39,0,.53),weight)
+			a._head_pivot.rotation.z=-.14*weight
+			if not is_instance_valid(token):
+				token=art.group(a._body_root,"Heart",Vector3(0,.72,.41))
+				var pixels:=["0110110","1111111","1111111","0111110","0011100","0001000"]
+				for y in pixels.size():
+					for x in 7:
+						if pixels[y][x]=="1":
+							art.box(token,Vector3(x-3,2-y,0)*.032,Vector3(.033,.033,.038),"#ffe8dd" if x==1 and y==1 else "#fe7295")
+			token.scale=Vector3.ONE*maxf(.001,weight*(1+.08*sin(t*10)))
+		return
 	var flower:=answer_hand=="accept"
 	if not is_instance_valid(token):
 		token=art.group(a._right_arm,"Reply",Vector3(0,-.274,0))

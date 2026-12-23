@@ -21,6 +21,28 @@ PROBE = """
         await process_frame
         await process_frame
         main.workshop_panel.dismiss()
+        root.size=Vector2i(1440,900)
+        main._focus_zone(2+main.HouseView.ROOMS.find("studio"))
+        main._sync_desktop_toolbar()
+        obj.sync_wall(0)
+        var b=main.fixture_bubble
+        var prior=JSON.stringify(obj._state)
+        var count=0
+        for cfg in main._house.neighbors.layouts.studio.items:
+            if cfg.type!="custom":continue
+            assert(b.tap("studio",cfg) and b.visible,cfg.id)
+            assert(b.actions[0][0]=="fit" and not b.detail.contains("PRIVATE"))
+            var n=b.fitting
+            assert(is_instance_valid(n),b.detail)
+            var initial=b.original_level
+            b.born=Time.get_ticks_msec()-600
+            b.sync(main)
+            assert(is_equal_approx(n.get_meta("level"),1.-initial))
+            b.close()
+            assert(is_equal_approx(n.get_meta("level"),initial))
+            count+=1
+        assert(count==3 and JSON.stringify(obj._state)==prior)
+        FileAccess.open("res://preview_ok",FileAccess.WRITE).store_string("3")
     process_frame.connect(func():
         if a.facility_op.is_empty() or not a.facility_contact: return
         var op=a.facility_op
@@ -127,6 +149,7 @@ def check(root):
     with server(root, env, room):
         refresh()
         by_id = {f["item_id"]: f for f in v["fixtures"]}
+        assert (root/"preview_ok").read_text()=="3"
         assert by_id["lamp"]["lit"] and by_id["teal"]["opened"] and not by_id["oak"]["opened"]
         use(lamp,"switch_off")
         use(teal,"close_door")

@@ -23,6 +23,7 @@ const PIECES := {
 	"shoes":{"base":"原款鞋子","navy":"藏蓝平底鞋"},
 	"anklet":{"base":"不戴踝带","foam154":"海沫方扣踝带"}}
 const DEFAULTS := {"hair":"base","blouse":"base","skirt":"base","shoes":"base","anklet":"base"}
+const RUGS := ["match","sea","walnut","sherbet","midnight"]
 const LOCAL := ["architecture", "furniture"]
 const GLOBAL := ["person", "outfit", "light"]
 const PATTERNS := ["plain","stripe","wave","star"]
@@ -100,7 +101,7 @@ static func _valid(state: Dictionary) -> bool:
 		return false
 	for rid in ROOMS:
 		var room = state.rooms.get(rid)
-		if not room is Dictionary or room.size() != LOCAL.size():
+		if not room is Dictionary or room.size() != LOCAL.size()+int(room.has("rug")) or room.get("rug","match") not in RUGS:
 			return false
 		for slot in LOCAL:
 			if not _known(state,slot,room.get(slot)):
@@ -188,6 +189,13 @@ func submit(author: String, order: Dictionary, preview := false) -> Dictionary:
 		if not key in keys:
 			return {"ok":false,"error":"invalid_field"}
 	for slot in changes:
+		if slot=="rug":
+			if rid==null or changes[slot] not in RUGS: return {"ok":false,"error":"invalid_selection"}
+			for room in ROOMS:
+				if rid!="*" and room!=rid: continue
+				if changes.rug=="match": next.rooms[room].erase("rug")
+				else: next.rooms[room].rug=changes.rug
+			continue
 		if PIECES.has(slot):
 			if not PIECES[slot].has(changes[slot]): return {"ok":false,"error":"invalid_selection"}
 			next.pieces[slot]=changes[slot]

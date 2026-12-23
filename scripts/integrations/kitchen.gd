@@ -96,7 +96,7 @@ func _safe_path(create: bool) -> bool:
 	return dir != null and not dir.is_link(_path.get_file()) and not dir.dir_exists(_path.get_file())
 
 
-func setup(path: String = "res://data/.kitchen/state.json", initial: Dictionary = {}) -> void:
+func setup(path: String = "res://data/.kitchen/state.json", initial: Dictionary = {}, keep_seat:=false) -> void:
 	_path = ProjectSettings.globalize_path(path)
 	_state = {}
 	_active = {}
@@ -138,7 +138,9 @@ func setup(path: String = "res://data/.kitchen/state.json", initial: Dictionary 
 		data.last.xp_gain = int(data.last.xp_gain)
 	_digest = text.sha256_text()
 	Pantry.initialize(data, false)
-	if Dining.reset_presence(data, _now()) and not _commit(data):
+	if keep_seat and data.get("dining",{}).get("resident_seated",false):
+		if Dining.leave(data,"guest",_now()) and not _commit(data):return
+	elif Dining.reset_presence(data, _now()) and not _commit(data):
 		return
 	_state = data
 	changed.emit()
@@ -160,7 +162,7 @@ func _valid(data: Dictionary) -> bool:
 		if not _whole(data.preferences.get(name), -2, 2):
 			return false
 	return (data.plates.size() <= 2 and data.stored.size() <= FRIDGE_LIMIT
-			and data.get("meal_outbox", []) is Array and data.get("visit", {}) is Dictionary
+			and data.get("meal_outbox", []) is Array and data.get("tap_meals", []) is Array and data.get("visit", {}) is Dictionary
 			and Pantry.valid(data) and Dining.valid(data) and Prep.valid(data) and Cookbook.valid(data)
 			and _valid_shopping(data) and Ware.valid(data) and Extras.valid(data))
 

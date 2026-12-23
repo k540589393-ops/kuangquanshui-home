@@ -98,8 +98,9 @@ func ongoing() -> bool:
 	return _doc.state in ["waiting","joined"]
 
 
-func _permitted() -> bool:
-	return ready and mode!="dnd" and _home.art_studio._allowed() and _home.character._current_pose!="sleep"
+func _permitted(redirect:=false) -> bool:
+	var awake:bool=_home.character._current_pose!="sleep"
+	return ready and mode!="dnd" and _home.art_studio._allowed() and (awake or (redirect and _home.spot.furniture.owns(_home.character)))
 
 
 func _commit(next: Dictionary) -> bool:
