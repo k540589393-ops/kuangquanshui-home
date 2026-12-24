@@ -123,6 +123,7 @@ class WorkshopTest(unittest.TestCase):
         uid = first["piece_id"]
         self.assertNotEqual(uid, second["piece_id"])
         after = self.place(room, dict(item_id="one", pack=True))
+        self.assertEqual(w.design_only(room, after), [])
         w.preserve(self.data, room, after)
         edit = dict(item_id="returned", piece_id=uid, grid=[0, 0])
         with self.assertRaisesRegex(ValueError, "duplicate_piece"):
@@ -147,6 +148,8 @@ class WorkshopTest(unittest.TestCase):
         self.assertEqual(swapped["items"][-1]["grid"], [0, 0])
         packed = self.place(swapped, dict(item_id="one", pack=True))
         self.assertEqual(len(packed["items"]), len(room["items"]) - 1)
+        self.assertEqual(w.design_only(room, swapped), [])
+        self.assertEqual(w.design_only(swapped, packed), [dict(item_id="one", design_id="seat")])
         self.assertEqual(w.design(self.data, "seat")["code"], self.code)
         with self.assertRaises(ValueError):
             self.place(room, dict(item_id=room["items"][0]["id"], pack=True))

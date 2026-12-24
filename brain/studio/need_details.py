@@ -38,7 +38,7 @@ def elapsed(st, prev, now, awake, rest):
         d = channel(st, "energy")
         d["strain"] = bounded(d.get("strain", 0) + (awake + moving + focus * 1.5 - rest*4)/600)
         if rest > 0:
-            if now["at"] - d.get("ended", 0) > 660 or d.get("gap", 0) >= 120 or d.get("session") != now["session"]:
+            if now["at"] - rest - d.get("ended", 0) > 660 or d.get("gap", 0) >= 120 or d.get("session") != now["session"]:
                 d.update(rest=0, bed=0, interruptions=0)
             elif d.get("gap",0) > 0:
                 d["interruptions"] = d.get("interruptions", 0)+1

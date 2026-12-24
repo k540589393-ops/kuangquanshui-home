@@ -901,6 +901,7 @@ def _build_relevant_memories(
 
     by_key: dict[str, dict] = {}
     ordered_keys: list[str] = []
+    disputed = set()
     all_indexed_eids: list[str] = []
 
     def _note_indexed_eid(eid: str) -> None:
@@ -910,6 +911,10 @@ def _build_relevant_memories(
     def _upsert(key: str, rec: dict, source_tag: str) -> None:
         if key in by_key:
             existing = by_key[key]
+            if any(rec.get(k) not in (None, "") and existing.get(k) not in (None, "")
+                   and existing[k] != rec[k] for k in (*_GROUNDED_RESULT_KEYS, "object_id","home_id","room_id")):
+                disputed.add(key)
+                return
             if source_tag not in existing["sources"]:
                 existing["sources"].append(source_tag)
             for k, v in rec.items():
@@ -1019,7 +1024,7 @@ def _build_relevant_memories(
         recency = str(rec.get("ended") or rec.get("started") or rec.get("day") or "")
         return (score, recency, orig_idx)
 
-    entries = [by_key[k] for k in ordered_keys]
+    entries = [by_key[k] for k in ordered_keys if k not in disputed]
     ranked = sorted(enumerate(entries), key=_relevance_key, reverse=True)
     # Keep the strongest example of each distinct outcome first. Repeated visits
     # can still fill unused slots, but cannot crowd out a different experience.

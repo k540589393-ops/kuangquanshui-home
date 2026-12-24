@@ -154,11 +154,14 @@ func _at_box(decision: String) -> bool:
 	return actor.global_position.distance_to(Vector3(cell.x+0.5,0,cell.y+0.5)) < 0.09
 
 
+var _last_arrival := ""
+
 func arrived(decision: String) -> void:
+	if not _at_box(decision) or decision == _last_arrival:
+		return
+	_last_arrival = decision
 	_visit = ""
 	_envelope = ""
-	if not _at_box(decision):
-		return
 	var deferred := ""
 	for note in _notes:
 		if note.get("tray",false): continue

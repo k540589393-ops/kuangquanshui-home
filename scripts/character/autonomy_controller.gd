@@ -153,19 +153,27 @@ var _need_last_tick := -1
 var _need_last_wall := 0.0
 var _rest_decision := ""
 var _rest_bed := ""
+var _restored_room := ""
+var _arrival_grid := []
+var _arrival_origin := []
 var _scheduled_rest:=false
 var _sleep_check:=0.
 
 
-func _same_rest(id:String, require_rest:=false) -> bool:
+func _same_rest(id:String, require_rest:=false, ongoing:=false) -> bool:
 	var file:=FileAccess.open("res://data/.sleep_schedule.json",FileAccess.READ)
 	if not file or file.get_length()>262144 or id.is_empty(): return false
 	var schedule=JSON.parse_string(file.get_as_text())
 	if not (schedule is Dictionary and schedule.get("active")==true and schedule.get("set_by_decision_id")==id):
 		return false
-	if not require_rest: return true
+	if not schedule.has("action") and not schedule.has("wake_at_ts"):
+		return not require_rest  # legacy schedule
+	var action = schedule.get("action")
+	if require_rest and action != "rest": return false
+	if action not in ["rest","do_nothing","keep_current","daily_activity"]: return false
 	var wake = schedule.get("wake_at_ts")
-	return schedule.get("action")=="rest" and (wake is float or wake is int) and wake>Time.get_unix_time_from_system()
+	# The deadline permits a fresh decision. It is not a command to get up.
+	return (wake is float or wake is int) and is_finite(wake) and (ongoing or wake>Time.get_unix_time_from_system())
 
 
 func _sync_rest(delta:float) -> void:
@@ -174,7 +182,7 @@ func _sync_rest(delta:float) -> void:
 	_sleep_check-=delta
 	if _sleep_check>0.: return
 	_sleep_check=2.
-	if _same_rest(active_decision_id):
+	if _same_rest(active_decision_id,false,true):
 		_scheduled_rest=true
 	elif _scheduled_rest:
 		_scheduled_rest=false
@@ -293,6 +301,19 @@ func _active_decision_state_path() -> String:
 	return ProjectSettings.globalize_path("res://data/active_decision_state.json")
 
 
+# Door travel saves the room entrance. A subsequent furniture arrival can be
+# newer, but must never override a later walk or follow an item that moved.
+func _world_origin() -> Array:
+	var file:=FileAccess.open("res://data/world_index.json",FileAccess.READ)
+	if not file or file.get_length()>1048576 or room_builder==null:return []
+	var world=JSON.parse_string(file.get_as_text())
+	if not world is Dictionary or world.get("active_room_id")!=room_builder.active_room_id:return []
+	var pose=world.get("character_pose")
+	if not pose is Dictionary or pose.get("room_id")!=room_builder.active_room_id:return []
+	var grid=pose.get("grid")
+	return grid if grid is Array and grid.size()==2 else []
+
+
 func _persist_active_decision() -> void:
 	if not recording_allowed:
 		return
@@ -308,11 +329,14 @@ func _persist_active_decision() -> void:
 		"item_id": eff_item,
 		"current_item_id": current_item_id,
 		"target_item_id": active_target_item_id,
+		"room_id": room_builder.active_room_id if room_builder != null else "",
 		"character_grid": char_grid,
 		"activity_name": current_activity_name,
 		"lock_until": _decision_lock_until,
 		"silent_until": silent_until,
 	}
+	if active_decision_status in ["arrived","completed"] and not current_item_id.is_empty() and current_item_id==eff_item:
+		payload.origin_grid=_world_origin()
 	var p := _active_decision_state_path()
 	var tmp := p + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
@@ -343,6 +367,10 @@ func _restore_active_decision() -> void:
 	var saved_lock := float(parsed.get("lock_until", 0.0))
 	# Voluntary quiet can outlast priority. Restore the same provenance
 	# without extending the deadline or issuing an action.
+	_restored_room = str(parsed.get("room_id", ""))
+	if parsed.get("origin_grid") is Array and parsed.get("character_grid") is Array:
+		_arrival_origin=parsed.origin_grid
+		_arrival_grid=parsed.character_grid
 	_scheduled_rest=(parsed.get("source")=="autonomous_studio" and parsed.get("status") in ["holding_current","completed"]
 			and _same_rest(str(parsed.get("decision_id",""))))
 	if (saved_lock > now_ts or _scheduled_rest) and not str(parsed.get("decision_id", "")).is_empty():
@@ -374,6 +402,15 @@ func restore_after_layout_ready() -> void:
 	# Reconcile restored decision with actual built room layout, item existence, and character grid.
 	if _restore_status != "pending_layout_sync" or room_builder == null or character == null:
 		return
+	if not _restored_room.is_empty() and _restored_room != room_builder.active_room_id:
+		_restore_status = "room_changed"
+		if active_decision_status in ["in_transit","arrived","partial"]:
+			active_decision_status = "interrupted"
+		_scheduled_rest = false
+		current_item_id = ""
+		active_target_item_id = ""
+		current_activity_name = ""
+		return
 	# A finished wash can leave a fixture ID with an empty label. Restore
 	# only a matching voluntary rest, never the prior use or its animation.
 	if _scheduled_rest and active_decision_status=="holding_current" and (
@@ -398,6 +435,14 @@ func restore_after_layout_ready() -> void:
 	var cell := room_builder.get_item_interact_cell(target_id)
 	var look_pos := room_builder.get_item_world_center(target_id)
 	var kind := str(cfg.get("type", ""))
+	if (not _restored_room.is_empty() and _arrival_origin.size()==2
+			and active_decision_status in ["completed","arrived"] and current_item_id==target_id
+			and _arrival_grid.size()==2 and _arrival_grid[0]==cell.x and _arrival_grid[1]==cell.y
+			and _arrival_origin==_world_origin()
+			and _arrival_origin[0]==floori(character.global_position.x) and _arrival_origin[1]==floori(character.global_position.z)
+			and pathfinder!=null and pathfinder.is_walkable(cell)
+			and not pathfinder.get_world_path(character.global_position,cell).is_empty()):
+		character.global_position=Vector3(cell.x+.5,0.,cell.y+.5)
 	# A finished furniture operation has already cleared its gesture. Its
 	# priority deadline may still be active. Keep the saved grid and target.
 	# Holding rest after a completed interaction retains the old furniture
@@ -446,12 +491,13 @@ func restore_after_layout_ready() -> void:
 	if active_decision_status == "in_transit" and pathfinder != null:
 		# Resume walking toward target_id instead of getting stuck in stale in_transit
 		var path := pathfinder.get_world_path(character.global_position, cell)
-		if path.is_empty():
-			character.global_position = Vector3(float(cell.x) + 0.5, 0.0, float(cell.y) + 0.5)
-			current_item_id = target_id
-			active_decision_status = "arrived"
-			_set_item_active(target_id, true)
-			_restore_status = "restored_placed"
+		if path.is_empty() or path.back() != Vector3(cell.x+0.5,0,cell.y+0.5):
+			active_decision_status = "interrupted"
+			current_item_id = ""
+			active_target_item_id = ""
+			current_activity_name = ""
+			_restore_status = "unreachable"
+			_log_decision_event(active_decision_id, active_decision_source, "interrupted", target_id, "unreachable")
 		else:
 			_pending_task = {
 				"item_id": target_id,
@@ -475,8 +521,12 @@ func restore_after_layout_ready() -> void:
 			character.walk_along_path(path, look_pos, true)
 			_restore_status = "resumed_transit"
 	else:
-		# arrived / holding_current / no_op / silent / completed -> place consistently at target interact_cell
-		character.global_position = Vector3(float(cell.x) + 0.5, 0.0, float(cell.y) + 0.5)
+		if Vector2i(floori(character.global_position.x),floori(character.global_position.z)) != cell:
+			_restore_status = "position_changed"
+			if active_decision_status in ["arrived","partial"]: active_decision_status="interrupted"
+			current_item_id = ""
+			active_target_item_id = ""
+			return
 		current_item_id = target_id
 		active_target_item_id = target_id
 		_set_item_active(target_id, active_decision_status != "completed")
@@ -513,7 +563,8 @@ func _end_cat_view() -> void:
 func cancel_experience(reason: String = "interrupted", keep_seat := false) -> void:
 	_cat_settle_left = 0.0
 	var transient:=character!=null and (not character.facility_op.is_empty() or not character.tool_step.is_empty()
-		or character._current_pose in ["diary_write","computer_type","computer_mouse","paint","read","diary_read","paint_inspect"])
+		or character._current_pose in ["diary_write","computer_type","computer_mouse","paint","read","diary_read","paint_inspect",
+			"water_sip","tea_sip","cat_play","cat_feed"])
 	if character != null:
 		character.clear_facility()
 	_interrupt_kitchen()
@@ -1122,6 +1173,7 @@ func leave_room() -> void:
 	current_memory = {}
 	current_activity_name = ""
 	character.clear_room_path()
+	if active_decision_status == "interrupted": _persist_active_decision()
 
 
 func walk_to_grid(gx: int, gz: int, thought: String = "") -> void:
@@ -1152,6 +1204,10 @@ func direct_to_item(item_id: String, by_visitor: bool = false, custom_thought: S
 	if cfg.is_empty():
 		return false
 	var item_type := str(cfg.get("type", "idle"))
+	if item_type == "bed" and pathfinder != null:
+		var bedside := room_builder.get_item_interact_cell(item_id)
+		if not pathfinder.is_walkable(bedside) or pathfinder.get_world_path(character.global_position,bedside).is_empty():
+			return false
 	if interaction_mode in LoungeRoom.MODES or interaction_extra.has("lounge"):
 		if (kitchen == null or kitchen.lounge == null or not autonomous or decision_source != "autonomous_studio"
 				or not kitchen.lounge.check(item_type,interaction_mode,decision_id)

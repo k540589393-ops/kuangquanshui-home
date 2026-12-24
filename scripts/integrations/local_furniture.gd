@@ -170,6 +170,8 @@ func redirect(home,place:Dictionary)->void:
 	if place.get("item")==target.item and place.room==target.room and not actor.bed_motion.leaving:
 		home.fixture_bubble.arrived(target)
 		return
+	if meal!=null and meal.token!="":
+		home.play_dock.receipt("这一步已取消")
 	after=place
 	if actor.bed_motion.bound():
 		actor.bed_motion.leaving=true

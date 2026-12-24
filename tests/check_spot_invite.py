@@ -41,6 +41,8 @@ def check(root):
         if not spot.draft.is_empty(): break
     assert(not spot.draft.is_empty(),str(target))
     var draft=spot.draft.duplicate(true)
+    spot._offer({"room":"bathroom","cell":[-1,-1]})
+    assert(spot.draft==draft and spot.error!="")
     card.sync(main)
     assert(card.visible and card.actions[1][0]=="send" and spot.context().is_empty())
     assert(card.activate(card.get_global_transform()*card._button(1).get_center()))

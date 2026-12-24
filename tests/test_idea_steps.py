@@ -66,7 +66,7 @@ class Trials(RoomFixture):
         def samples(events,records):
             return idea_steps._samples(dict(now=self.now,recent_room_facts=dict(
                 recent_local_experiences=events)),records,True)
-        for flags in [dict(status="partial"),dict(source="player"),dict(landed=[9,9]),dict(private_period=True),
+        for flags in [dict(reached_target=False),dict(room_id="elsewhere"),dict(status="partial"),dict(source="player"),dict(landed=[9,9]),dict(private_period=True),
                       dict(actual="shower"),dict(ended="2026-12-25T00:00:00"),dict(readback_conflict=True)]:
             self.assertEqual(samples([dict(self.event,**flags)],[self.record]),[])
         self.assertEqual(samples([self.event]*2,[self.record]*2),self.expected)

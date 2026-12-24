@@ -652,7 +652,7 @@ func finish(room: String, item: String, order: Dictionary, decision: String, pos
 	if order.op in ["plant_seed","lift_pot"] and next.get("dripper",{}).get("phase") in ["installed","enabled"]:
 		if not Dripper._fits(next,fixtures().get(next.dripper.uid,{}),next.dripper): next.dripper.phase="fault"
 	next.used[decision]=true
-	next.last={"op":order.op,"uid":order.uid,"at":Time.get_datetime_string_from_system()}
+	next.last={"decision":decision,"op":order.op,"uid":order.uid,"at":Time.get_datetime_string_from_system()}
 	if next.has("trial"):
 		next.last.preview=next.trial
 		next.erase("trial")
@@ -667,7 +667,7 @@ func confirm_effect(order:Dictionary,decision:String) -> bool:
 		var bowl:Dictionary=_vessels().get(order.get("bowl"),{})
 		return bowl.get("at")=="@hand" if op=="fetch_bowl" else bowl.get("at")==order.uid and bowl.get("slot")==order.slot
 	if not _store.current() or not _state.used.has(decision): return false
-	if _state.last.uid!=order.uid or _state.last.op!=op: return false
+	if _state.last.get("decision")!=decision or _state.last.uid!=order.uid or _state.last.op!=op: return false
 	if op in Still.LABELS:
 		var row:Dictionary=_state.keepsakes[order.object_id]
 		if op=="use_keepsake":return row.at==order.uid and row.uses>0

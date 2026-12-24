@@ -48,6 +48,16 @@ def check(root):
     assert(ledger.snapshot().guest_seated and main.autonomy.active_decision_id.is_empty())
     assert(not main.character._is_walking and ledger.snapshot().memories.is_empty())
     var cat = main.lounge.cat
+    cat._mode="play"
+    cat._wait=1.
+    cat.wave_toy("guest")
+    cat._update_toy(.5)
+    cat.wave_toy("guest")
+    assert(cat._wait==1. and cat._wave==11.5)
+    cat._wait=0.
+    cat._update_toy(.1)
+    assert(cat._mode=="idle" and cat.play_notice!="")
+    cat.cancel_wave("guest")
     cat._wait = 150.0
     main.room_builder.restore_cat_cycle("awake",0.0)
 """

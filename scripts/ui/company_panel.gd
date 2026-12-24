@@ -83,7 +83,7 @@ func _choose(mode: String) -> void:
 		return
 	var result: Dictionary = _home.http_bridge._handle_set_owner_presence({"mode":mode})
 	_hint.text = "状态已保存" if result.get("ok") else "未能保存状态"
-	_refresh()
+	_refresh(true)
 
 
 func _act(minutes: int) -> void:
@@ -93,10 +93,10 @@ func _act(minutes: int) -> void:
 		_hint.text = "邀请已留下，不会打断她" if minutes else "已结束"
 	else:
 		_hint.text = "状态已变化，请核对后再试"
-	_refresh()
+	_refresh(true)
 
 
-func _refresh() -> void:
+func _refresh(local_change:=false) -> void:
 	if _home==null:
 		return
 	if desk.visible:
@@ -104,6 +104,7 @@ func _refresh() -> void:
 		return
 	var q = _home.company
 	var v: Dictionary = q.view()
+	if _rev!=v.rev and not local_change:_hint.text=""
 	_rev = v.rev
 	for mode in _states:
 		_states[mode].text = ("✓ " if mode==v.mode else "")+Company.MODES[mode]

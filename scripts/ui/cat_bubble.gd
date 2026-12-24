@@ -51,7 +51,9 @@ func _place(delta: float) -> bool:
 	_age += delta
 	var phase := int(_age * 2.0)%2
 	var label: String = v.label if _age < 3.2 else ""
-	if _age > 6.8 and _mode != "sleep":
+	if cat.play_notice!="" and _mode not in ["sleep","roll","play","eat"]:
+		label=cat.play_notice
+	elif _age > 6.8 and _mode != "sleep":
 		return false
 	if _phase != phase or _label != label or not visible:
 		_phase = phase

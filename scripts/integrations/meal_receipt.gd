@@ -13,12 +13,13 @@ static func append(state: Dictionary, root: String, event: Dictionary, amount: i
 	var local:bool=event.source=="player_click"
 	var folder := DirAccess.open(root)
 	var file:="state.json"
-	if local:
+	if local or FileAccess.file_exists(root.path_join("needs_policy.json")):
 		if not folder or folder.is_link("needs_policy.json"):return
 		var policy_file:=FileAccess.open(root.path_join("needs_policy.json"),FileAccess.READ)
 		if not policy_file or policy_file.get_length()>65536:return
 		var policy=JSON.parse_string(policy_file.get_as_text())
 		if not policy is Dictionary or policy.get("enabled")!=true:return
+		if policy.get("mode","optional") not in ["optional","living"]:return
 		if policy.get("mode")=="living":file="living.json"
 	if folder == null or folder.is_link(".needs") or folder.change_dir(".needs") != OK or folder.is_link(file):
 		return

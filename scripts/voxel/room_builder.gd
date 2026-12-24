@@ -321,6 +321,7 @@ func _process(delta: float) -> void:
 func _refresh_shell() -> void:
 	var theme_name: String = str(current_layout.get("theme", "cozy_wood"))
 	if _shell_node != null:
+		remove_child(_shell_node)
 		_shell_node.queue_free()
 		_shell_node = null
 	if use_connected_shell:
@@ -345,6 +346,18 @@ func refresh_visuals() -> void:
 
 
 func build_from_layout(layout: Dictionary, preserved_states: Dictionary = {}) -> void:
+	# Only a same-room refresh supplies preserved state. A doorway, a changed
+	# custom module or a snapshot must always get independent scene nodes.
+	var retained := {}
+	if (not preserved_states.is_empty() and _environment_room==active_room_id
+			and current_layout.get("room_id")==active_room_id and layout.get("room_id")==active_room_id):
+		for it in layout.get("items",[]):
+			if not it is Dictionary or it.get("type") in ["world_module","toilet"]:continue
+			var id:String=it.get("id","")
+			if (not id.is_empty() and preserved_states.has(id) and _item_configs.get(id)==it
+					and _item_states.get(id)==preserved_states[id] and is_instance_valid(_item_nodes.get(id))
+					and not _item_nodes[id].is_queued_for_deletion()):
+				retained[_item_nodes[id]]=id
 	current_layout = layout.duplicate(true)
 	module_errors.clear()
 	var gs: Array = layout.get("grid_size", [10, 10])
@@ -352,10 +365,13 @@ func build_from_layout(layout: Dictionary, preserved_states: Dictionary = {}) ->
 	grid_d = int(gs[1])
 	_refresh_shell()
 
-	# Clear old items
-	for child in _items_container.get_children():
-		child.queue_free()
 	_item_nodes.clear()
+	for child in _items_container.get_children():
+		if retained.has(child):
+			_item_nodes[retained[child]]=child
+			continue
+		_items_container.remove_child(child)
+		child.queue_free()
 	_item_configs.clear()
 	_item_states.clear()
 
@@ -372,7 +388,8 @@ func build_from_layout(layout: Dictionary, preserved_states: Dictionary = {}) ->
 		_item_configs[item_id] = item_data
 		var state: Dictionary = preserved_states.get(item_id, {})
 		_item_states[item_id] = state
-		_spawn_item(item_id, item_data, state)
+		if not _item_nodes.has(item_id):
+			_spawn_item(item_id, item_data, state)
 	_init_environment_objects()
 
 

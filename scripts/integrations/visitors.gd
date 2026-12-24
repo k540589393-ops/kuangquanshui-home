@@ -33,7 +33,7 @@ static func view(home,s:Dictionary,w:Dictionary,now:int) -> Dictionary:
 static func change(home,s:Dictionary,f:Dictionary,o:Dictionary) -> bool:
 	# The entrance is a structural anchor. Only a greeting point in its own hall can serve it.
 	if f.role!="gallery" or f.room_id!="gallery": return false
-	var w:Dictionary=home.home_clock.sky
+	var w:Dictionary=home.home_clock.current_sky()
 	var visible:=view(home,s,w,int(Time.get_unix_time_from_system()))
 	var g:Dictionary=visible.get("guest",{})
 	if g.is_empty() or o.get("token")!=g.id: return false
@@ -111,11 +111,15 @@ static func model(g:Dictionary) -> Node3D:
 
 
 static func sync(home,s:Dictionary) -> void:
-	var entry:Node3D=home._house.shell.entry
-	if not is_instance_valid(entry): return
-	var g:Dictionary=view(home,s,home.home_clock.sky,int(Time.get_unix_time_from_system())).get("guest",{})
 	var parent:Node3D=home._house.shell
 	var old:=parent.get_node_or_null("Caller")
+	var entry=home._house.shell.entry
+	if not is_instance_valid(entry) or not entry.is_inside_tree():
+		if old:
+			parent.remove_child(old)
+			old.queue_free()
+		return
+	var g:Dictionary=view(home,s,home.home_clock.sky,int(Time.get_unix_time_from_system())).get("guest",{})
 	var stamp:="" if g.is_empty() else str(g.id,g.inside,g.served)
 	if old and old.get_meta("stamp")==stamp:
 		old.position=parent.to_local(entry.to_global(Vector3(.48,-1.16,.38 if g.inside else -.76)))

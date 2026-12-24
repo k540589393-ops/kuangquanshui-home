@@ -9,8 +9,11 @@ var cadence := 0.0
 func configure(sky:Dictionary,night:bool) -> void:
 	name="Drift"
 	kind=sky.weather if sky.weather in ["雨","雪"] else {"春":"花","夏":"萤" if night else "","秋":"叶","冬":""}[sky.season]
+	age=0.
+	cadence=0.
+	set_process(not kind.is_empty())
 	if kind.is_empty():
-		set_process(false)
+		multimesh=null
 		return
 	var tint:=StandardMaterial3D.new()
 	tint.albedo_color=Color({"雨":"#aad8ff","雪":"#f5fbff","花":"#ffb4ca","叶":"#f0a454","萤":"#fff5a3"}[kind])

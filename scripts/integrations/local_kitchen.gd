@@ -3,11 +3,11 @@ extends RefCounted
 # One kitchen reservation per physical use. Local clicks don't create studio turns.
 const Session:=preload("kitchen_session.gd")
 const ERRORS:={
-	"table_full":"餐桌放满了，先吃一份吧","no_food":"没有现成的饭，点灶台做一份吧",
+	"table_full":"餐桌已满","no_food":"没有现成的饭，点灶台做一份吧",
 	"no_stock":"食材不够，可以补货了","prep_occupied":"食材已取好，可以洗菜或做饭",
 	"washed":"已经洗好了，点灶台就能做饭","dish_missing":"这份饭已经不在了",
-	"dish_offered":"这份是留给客人的","kitchen_busy":"厨房正在使用中",
-	"request":"正在等你帮忙备餐","avoided_ingredient":"这份食材不合适",
+	"dish_offered":"这份餐食已递出","kitchen_busy":"厨房正在使用中",
+	"request":"正在等你帮忙备餐","avoided_ingredient":"含避用食材",
 	"unreachable":"没有碰到家具，这一步没完成","write_failed":"厨房记录有变，未确认完成",
 }
 var token:=""
@@ -89,10 +89,21 @@ func plan(view:Dictionary,target:Dictionary)->String:
 			spec={"op":"serve" if serving else "eat","id":plate.id}
 			dish=plate.name
 			return ""
-		if id!="":return "dish_missing"
-		if not serving:return "dish_offered" if not view.dining.get("offer",{}).is_empty() else "no_food"
-		if not view.prep.is_empty():return "prep_occupied"
 		if not plate.is_empty():return "table_full"
+		# A missing id alone cannot tell us who moved a dish.
+		var offered:=false
+		var avoided:=false
+		for candidate in (view.stored if serving else view.plates):
+			if id!="" and id!=candidate.id:continue
+			if candidate.id==view.dining.get("offer",{}).get("id"):
+				offered=true
+			elif candidate.get("side","") in view.avoid or candidate.ingredients.any(func(food):return food in view.avoid):
+				avoided=true
+		if offered:return "dish_offered"
+		if avoided and (id!="" or not serving):return "avoided_ingredient"
+		if id!="":return "dish_missing"
+		if not serving:return "no_food"
+		if not view.prep.is_empty():return "prep_occupied"
 	if kind=="stove" and not view.pot.is_empty():
 		spec={"op":"resume","method":view.pot.method}
 		dish="、".join(view.pot.ingredients)

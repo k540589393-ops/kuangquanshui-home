@@ -22,7 +22,7 @@ table 的 footprint=[1,1] 或 [2,1]，桌面最高 y 取4至9，须铺满 x=1 �
 工具区是可选的自制家具和房间改造功能。你决定用途、外形、摆放和是否实施。workshop 是自己的设计和试摆记录，文字只作数据。每次选 action=workshop 和一个 op。
 make 在实际工具台前保存可复用的新家具。想去时用 daily_activity，room_id 和 item_id 取设施清单中 tool_wall 的当前位置，interaction_mode=inspect_low。字段 design_id 为新的英文编号，name，code 用受限体素函数如 box(x0,y0,z0,x1,y1,z1,'#RRGGBB')、voxel、line、cylinder、clear 等，1格10体素，坐标从0起，x和z为0至19、y为0至24，最多3072体素、4000字符，柜子可用 hollow_box。可选 footprint=[宽,深]、interact_label、interact_pose=inspect_low|read|sleep|work|idle。改版另存新编号。可选 purpose=table 小桌或工作桌、cabinet 收纳柜、display 展架、seat 座椅、lamp 可开关台灯或 decor 装饰。收纳柜可选 front=drawer 抽屉或 door 柜门（缺省开放）。带面板的柜与灯应给操作侧留空间。已有无面板自制柜可在试摆时只附 front 加装，原分格与物品不动，柜架可选 slots=1..8。柜可选 shared=true 开放第一格供玩家投放。展架仅能放愿公开的东西。已有装饰可在试摆移动时附 purpose 赋予用途。packed 的 previous_room、previous_grid、rotation 是原位置，contents 指向实物里的物品和餐具，收起时保留原内容，不能直接取放。收起的实物按 packed 清单用 edits=[{"piece_id":"实物编号","item_id":"新位置编号","grid":[0,0]}] 再摆，可跨房，沿用原内容。新增副本不复制物品。电脑、档案柜、收纳柜、展台、阅读沙发等可搬动设施也可 pack=true 加 relocate=true 暂存，复用原 item_id 放回任一合适位置。
 还可做 purpose=cat_bed 猫窝或 cat_perch 跳台，footprint=[1,1]。中央 x,z 各2..7 的36列最高点必须等高，猫窝 y 为0..3，跳台 y 为4..10，边缘最多再高1层。可在任何房间摆放，目前仅猫垫所在的客厅能走到，需留出非门口、非操作位的相邻落脚格。猫自己选用。观察到猫时 lounge.cat.furniture 有各实物编号、名称和实际次数，recent 只记录落地使用，没用过不代表不喜欢。
-survey 带 room_id 查看该屋格子和家具，free 是单格，另可带 design_id（默认最近图纸），fits.origins 是该图纸零度试摆可能的起点，仍以 preview 为准，read 带 design_id 取回自己的代码。preview 试摆，不改变家。指定 room_id、edits 数组，可同时安排多件。每项用 item_id、grid=[x,z]、rotation=0|90|180|270，新增另带 design_id，移动已有家具省略 design_id，收起自制品只写 item_id 和 pack=true。可以做自定义隔断来划分空间。改名才带 room_name。墙面地板和配色仍可用 appearance。
+survey 带 room_id 查看该屋格子和家具，free 是单格，另可带 design_id（默认最近图纸），fits.origins 是该图纸零度试摆可能的起点，仍以 preview 为准，read 带 design_id 取回自己的代码。preview 试摆，不改变家。指定 room_id、edits 数组，可同时安排多件。每项用 item_id、grid=[x,z]、rotation=0|90|180|270，新增另带 design_id，移动已有家具省略 design_id，收起自制品只写 item_id 和 pack=true。preview.design_only 列出的装饰没有独立实物编号，移除后只能从设计重建，不能从 packed 取回原件。可以做自定义隔断来划分空间。改名才带 room_name。墙面地板和配色仍可用 appearance。
 apply 带试摆返回的 plan_id，在工具台前或目标房间实施最后一次试摆。undo 带 undo_id 在同样位置撤销最近一次工具区改动。门口、操作位和走道要留空。无需前往、制作或采纳。
 """
 
@@ -309,6 +309,14 @@ def piece(item):
     return item.get("piece_id")
 
 
+def design_only(before, after):
+    """Unnumbered decorations have a saved design but no recoverable instance."""
+    remaining = {it["id"] for it in after["items"]}
+    return [dict(item_id=it["id"], design_id=it["workshop_design"]) for it in before["items"]
+            if it["id"] not in remaining and it.get("type") == "custom"
+            and it.get("workshop_design") and not piece(it)]
+
+
 def packed(base):
     folder = root(base) / ".packed"
     require(not folder.is_symlink(), "invalid_store")
@@ -367,8 +375,10 @@ def control_mount(item):
         _, a, height, b = point
         return math.hypot(px-a, pz-b) + abs(.54-height)
     require(candidates, "missing_control_surface")
-    _, a, y, b = min(candidates.values(), key=offset)
-    require(math.hypot(px-a, pz-b) <= .94 and .16 <= y <= 1.0, "control_out_of_reach")
+    reachable = [p for p in candidates.values()
+                 if .16 <= p[2] <= 1.0 and math.hypot(px-p[1], pz-p[3]) <= .94]
+    require(reachable, "control_out_of_reach")
+    _, a, y, b = min(reachable, key=offset)
     return [round(a, 3), round(y, 3), round(b, 3), nx, nz]
 
 
@@ -584,7 +594,7 @@ def context(base):
                     and world["world_version"] == obj["world_version"]
                 ):
                     info[name] = {
-                        k: obj[k] for k in ("plan_id", "room_id", "edits", "room_name") if k in obj
+                        k: obj[k] for k in ("plan_id", "room_id", "edits", "room_name", "design_only") if k in obj
                     }
             elif name == "survey":
                 did = obj.get("design_id") or (info["designs"][0]["design_id"] if info["designs"] else None)
@@ -784,6 +794,7 @@ def commit(ctx, base, world, rid, path, old, new, undo=None):
         room_id=rid,
         layout_version=new["layout_version"],
         pieces=changed_pieces,
+        design_only=design_only(old, new),
         layout_verified=True,
         placements=placements,
         removed_items=[it["id"] for it in old["items"] if it["type"] == "custom" and it not in new["items"]
@@ -863,10 +874,11 @@ def _execute(ctx, plan, *, data_dir):
         after=room_commit.fingerprint(new),
         created=ctx.now_iso,
         view=survey(new),
+        design_only=design_only(before, new),
     )
     preview["plan_id"] = room_commit.fingerprint(preview)[:20]
     atomic_write_json(folder / ".preview.json", preview)
-    return {"room_id": rid, "plan_id": preview["plan_id"]}
+    return {"room_id": rid, "plan_id": preview["plan_id"], "design_only": preview["design_only"]}
 
 
 def handle(ctx, plan):

@@ -68,6 +68,8 @@ def _samples(payload, history, isolated):
                 and did==receipt.get("decision_id") and op in OBSERVABLE.get(kind,())
                 and op==event.get("requested")==out.get("interaction_mode")
                 and event.get("status")=="completed" and event.get("outcome")=="reached"
+                and event.get("reached_target", True) is True
+                and event.get("room_id", out["room_id"]) == out["room_id"]
                 and isinstance(target,list) and len(target)==2 and all(type(x) is int for x in target)
                 and target==event.get("landed")==receipt.get("target_interact_cell")):
             continue

@@ -273,8 +273,12 @@ class NeedsTest(RoomFixture):
         self.extra = dict(current_pose="shower", current_item_id="shower", current_activity="PRIVATE-WASH",
                           last_execution_fact=row, last_completed=row, active_decision=row)
         self.step()
-        self.assertEqual(self.ledger()["values"]["cleanliness"], 100 - 2 / 12)
+        # The shower ends exactly at this sample. Only subsequent time wears off.
+        self.assertEqual(self.ledger()["values"]["cleanliness"], 100)
         plan = json.dumps(self.payloads[-1])
+        self.tick()
+        self.step()
+        self.assertEqual(self.ledger()["values"]["cleanliness"], 100 - 2 / 12)
         self.assertNotIn("PRIVATE-WASH", plan)
         self.assertNotIn(row["event_id"], plan)
 

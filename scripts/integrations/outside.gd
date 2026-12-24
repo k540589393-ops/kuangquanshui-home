@@ -38,7 +38,7 @@ static func view(s:Dictionary,places:Dictionary,w:Dictionary,now:int) -> Diction
 static func change(home,s:Dictionary,f:Dictionary,o:Dictionary) -> bool:
 	if f.role!="sill": return false
 	var now:=int(Time.get_unix_time_from_system())
-	var bird:String=view(s,home.objects.fixtures(),home.home_clock.sky,now).bird
+	var bird:String=view(s,home.objects.fixtures(),home.home_clock.current_sky(),now).bird
 	if bird.is_empty() or bird!=o.get("token"): return false
 	s.bird={"date":bird,"at":now}
 	return true
@@ -90,7 +90,7 @@ static func sync(home,s:Dictionary,places:Dictionary) -> void:
 	var w:Dictionary=home.home_clock.sky
 	if w.is_empty(): return
 	var current:=view(s,places,w,int(Time.get_unix_time_from_system()))
-	var stamp:String=w.day+current.bird+str(home._evening)
+	var stamp:String=w.day+current.bird+str(home._evening)+home._visual_style
 	for f in places.values():
 		if f.role!="sill" or f.item_id!="window": continue
 		var wrapper:Node3D

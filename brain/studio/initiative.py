@@ -191,6 +191,7 @@ def prepare(base, payload, live, history, *, isolated):
         seen, changes = _observe(payload, state["seen"])
         notes = state["notes"]
         excluded = set(state["dismissed"])
+        excluded.update(n.get("source") for n in notes.values() if n["paused"])
         available = [x for x in _open(payload) if x["ref"] not in excluded]
         past = [x for x in _past(history, isolated) if x["ref"] not in excluded][:3]
         # Keep each category visible when many canvases or projects exist.

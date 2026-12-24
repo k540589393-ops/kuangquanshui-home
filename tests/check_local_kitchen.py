@@ -62,9 +62,19 @@ STEPS = """
     var private_dish={"id":"reserved","ingredients":["鸡蛋"]}
     sample.dining.offer={"id":"reserved"}
     assert(rules.edible(sample,[private_dish]).is_empty())
+    rules.kind="dining_table"
+    sample.plates=[private_dish]
+    assert(rules.plan(sample,{"dish_id":"reserved"})=="dish_offered")
+    assert(rules.plan(sample,{"dish_id":"missing"})=="dish_missing")
     sample.dining.offer={}
     sample.avoid=["鸡蛋"]
     assert(rules.edible(sample,[private_dish]).is_empty())
+    assert(rules.plan(sample,{})=="avoided_ingredient")
+    sample.avoid=[]
+    sample.plates.append({"id":"second","ingredients":["米饭"]})
+    sample.stored=[{"id":"third","ingredients":["米饭"]}]
+    rules.kind="fridge"
+    assert(rules.plan(sample,{"dish_id":"third"})=="table_full")
     var empty=bank._state.duplicate(true)
     for name in empty.stock:
         empty.stock[name]=0

@@ -13,8 +13,15 @@ def readbacks(base):
 def bind_choices(plan, payload):
     """Snapshot only the facts explicitly cited from this exact input."""
     facts = payload.get("recent_room_facts") or {}
-    offered = {f["event_id"]: f for f in facts.get("relevant_memories", [])
-               if isinstance(f, dict) and f.get("event_id")}
+    offered = {}
+    for fact in facts.get("relevant_memories", []):
+        if not isinstance(fact, dict) or not isinstance(fact.get("event_id"), str):
+            continue
+        eid = fact["event_id"]
+        if not eid or fact.get("readback_conflict") or (eid in offered and offered[eid] != fact):
+            offered[eid] = None
+        else:
+            offered[eid] = fact
     requested = plan.get("cited_event_ids")
     ids = list(dict.fromkeys(e for e in requested if isinstance(e, str) and e))[:8] if isinstance(requested, list) else []
     citations = []
@@ -23,7 +30,7 @@ def bind_choices(plan, payload):
         if not f:
             continue
         citations.append({k: f[k] for k in (
-            "event_id", "home_id", "object_id", "actual", "status", "outcome", "effect",
+            "event_id", "home_id", "object_id", "actual", "status", "outcome", "effect", "contact",
             "sources", "result_recorded", "readback_at", "readback_conflict"
         ) if k in f})
     suggestions = payload.get("deferred_suggestions") or []
@@ -44,16 +51,24 @@ def add_readback_context(base, memories):
             continue
         for fact in batch.get("facts", []):
             if isinstance(fact, dict) and fact.get("event_id"):
-                lookup[fact["event_id"]] = (batch, fact)
+                lookup.setdefault(fact["event_id"], []).append((batch, fact))
     for fact in memories:
         if fact.get("event_id") not in lookup:
             continue
-        batch, old = lookup[fact["event_id"]]
-        keys = ("object_id", "actual", "status", "outcome", "effect")
-        if (fact.get("home_id") and fact["home_id"] != batch.get("home_id")) or any(
-                old.get(k) and fact.get(k) and old[k] != fact[k] for k in keys):
-            fact["readback_conflict"] = True
+        matches = lookup[fact["event_id"]]
+        fields = ("object_id", "actual", "status", "outcome", "effect", "contact", "home_id")
+        seen = dict(fact)
+        for batch, old in matches:
+            for row in ({"home_id":batch.get("home_id")}, old):
+                for key in fields:
+                    if row.get(key) in (None,""):
+                        continue
+                    if seen.get(key) not in (None,"") and seen[key] != row[key]:
+                        fact["readback_conflict"] = True
+                    seen[key] = row[key]
+        if fact.get("readback_conflict"):
+            fact.pop("readback_at", None)
         else:
-            fact["readback_at"] = batch.get("at", "")
+            fact["readback_at"] = matches[-1][0].get("at", "")
     return [{k: c[k] for k in ("at","home_id","decision","wish_id") if k in c}
             for c in (ledger.get("wish_choices") or [])[-5:] if isinstance(c, dict)]

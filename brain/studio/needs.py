@@ -205,19 +205,24 @@ def _experiences(base, st, when):
                                    enabled=st["enabled"], excluded=st["rated"], living=st["policy"].get("mode")=="living")
 
 
-def _evaluate(st, choice, offered, when):
+def _evaluate(st, choice, offered, when, prior=()):
     from . import need_experiences
     response = choice.get("feedback")
     if isinstance(response, dict):
         for e in offered:
             if response.get("token") != e["token"] or e["token"] in st["rated"]:
                 continue
+            channels = need_experiences.effects(e["kind"], {"enjoyed":True,"felt_connected":True})
+            answers = {k for k in channels if k in (prior or st["enabled"])
+                       and type(response.get("enjoyed" if k=="fun" else "felt_connected")) is bool}
+            if not answers:
+                continue
             for k, amount in e.get("estimate", {}).items():
                 answer = response.get("enjoyed" if k=="fun" else "felt_connected")
-                if k in st["enabled"] and type(answer) is bool:
+                if k in answers and k in st["values"] and (k in st["enabled"] or answer is False):
                     st["values"][k] = body.bounded(st["values"][k] - amount)
             for k, amount in need_experiences.effects(e["kind"], response).items():
-                if k in st["enabled"] and e["timestamp"] >= st["since"][k]:
+                if k in answers and k in st["enabled"] and e["timestamp"] >= st["since"][k]:
                     st["values"][k] = body.bounded(st["values"].get(k, 50) + amount)
                     if (e["kind"] == "painting" and k == "fun"
                             and "afterglow" not in dict(_pairs(choice.get("notes")))):
@@ -269,9 +274,9 @@ def observe(base, live, now_iso, mode, *, isolated=False):
         if not st or not st["enabled"]:
             return
         now = dt.datetime.fromisoformat(now_iso)
-        body.settle(st, base, now)
         last = st.get("clock") or {}
         body.advance(st, live, now, last.get("usable", []), mode)
+        body.settle(st, base, now)
         if need_details.enabled(st):
             need_details.present(st, now, live)
         _expire(st, live)
@@ -297,9 +302,9 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
         now = dt.datetime.fromisoformat(now_iso)
         usable = body.available(payload.get("world_overview") or {})
         previous = st["values"].copy()
-        body.settle(st, base, now)
         before = st["active_s"]
         body.advance(st, live, now, usable, "active")
+        body.settle(st, base, now)
         _expire(st, live)
         st["generation"] += 1
         st["rated"] = {k: v for k, v in st["rated"].items()
@@ -366,9 +371,9 @@ def finish(base, live, ticket, choice, record):
         st["seen"] = ticket.get("bands", {})
         st["offered"] = True
         if isinstance(choice, dict):
+            prior = tuple(st["enabled"])
             _update(st, live, ticket["when"], choice)
-            if st["enabled"]:
-                _evaluate(st, choice, ticket.get("experiences", []), ticket["when"])
+            _evaluate(st, choice, ticket.get("experiences", []), ticket["when"], prior)
         if need_details.enabled(st) and "cleanliness" in st["enabled"]:
             st["environment"] = ticket.get("environment", {})
         need_interests.update(st, choice if isinstance(choice,dict) else {}, ticket)

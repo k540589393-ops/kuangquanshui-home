@@ -16,6 +16,12 @@ FIXTURES = {"dining_table": ("eat", "satiety", 40),
             "shower": ("shower", "cleanliness", 45)}
 
 
+def instant(text):
+    if not isinstance(text, str):
+        raise ValueError("invalid_time")
+    return dt.datetime.fromisoformat(text.removesuffix("Z") + ("+00:00" if text.endswith("Z") else "")).timestamp()
+
+
 def bounded(value):
     return min(100, max(0, value))
 
@@ -34,6 +40,8 @@ def available(overview):
     usable = {"energy"}
     if not overview.get("navigation_error"):
         for room in overview.get("rooms", []):
+            if room.get("reachable") is False:
+                continue
             for item in room.get("items", []):
                 if item.get("reachable") is True:
                     if item.get("type") == "dining_table":
@@ -213,8 +221,8 @@ def settle_taps(state, base, now):
                 or not number(amount) or amount not in (10, 20, 40)):
             continue
         try:
-            if not (dt.datetime.fromisoformat(ev["pending_since"]) <= dt.datetime.fromisoformat(ev["started"])
-                    <= dt.datetime.fromisoformat(ev["ended"]) <= now):
+            if not (instant(ev["pending_since"]) <= instant(ev["started"])
+                    <= instant(ev["ended"]) <= now.timestamp()):
                 continue
         except (TypeError, ValueError, KeyError):
             continue
@@ -264,11 +272,17 @@ def settle(state, base, now):
                 or not all(ev.get(k) == match[k] for k in ("room_id", "object_id", "item", "requested"))):
             continue
         try:
-            start = dt.datetime.fromisoformat(ev["started"])
-            end = dt.datetime.fromisoformat(ev["ended"])
-            if not dt.datetime.fromisoformat(match["since"]) <= start <= end <= now:
+            start = instant(ev["started"])
+            end = instant(ev["ended"])
+            if not instant(match["since"]) <= start <= end <= now.timestamp():
                 continue
         except (KeyError, TypeError, ValueError):
+            continue
+        # An incomplete success can be repaired by a committed consumption
+        # receipt. A real interruption still terminates the attempt immediately.
+        if (match.get("meal_managed") and ev.get("status") == "completed"
+                and ev.get("outcome") == "reached" and ev.get("actual") == "eat"
+                and (not number(ev.get("meal_satiety")) or ev["meal_satiety"] not in (10,20,40))):
             continue
         # Exactly one terminal attempt per decision, including interrupted attempts.
         del pending[did]
@@ -307,4 +321,4 @@ def settle(state, base, now):
     # Pausing or revoking satiety still clears these immediately in _select.
     retained = {k for k, v in list(pending.items())[-64:] if v.get("meal_managed")}
     state["pending"] = {k: v for k, v in pending.items()
-                        if k in retained or now - dt.datetime.fromisoformat(v["since"]) < dt.timedelta(hours=1)}
+                        if k in retained or now.timestamp() - instant(v["since"]) < 3600}

@@ -39,6 +39,18 @@ class Tools(unittest.TestCase):
         return self.action(action="code_workspace",op="use_tool",tool_id="maths",
                            expected_sha256=sha,function="norm",**extra)
 
+    def test_restore_keeps_new_cases_for_same_source(self):
+        from studio.tool_versions import publish
+        one = self.save(cases=[CASE])["tool"]["source_sha256"]
+        new = dict(CASE, args=[-4], expect=4)
+        two = self.save(SRC+"# v2", expected_sha256=one, cases=[new])["tool"]["source_sha256"]
+        def restore():
+            return publish(self.ws, {"id": "maths"}, expected=two, restore=one)["tool"]
+        self.assertEqual(restore()["case_count"], 1)
+        self.save(cases=[dict(CASE, args=[-5], expect=5)])
+        self.save(SRC+"# v2", expected_sha256=one, cases=[new])
+        self.assertEqual(restore()["case_count"], 2)
+
     def test_cloud_only_index_skips_background_reads_and_recovers(self):
         self.save(cases=[CASE])
         registry = self.ws/"tools/registry.json"

@@ -346,7 +346,7 @@ func act(op:String)->void:
 				home.add_child(light)
 			light.light_color=Color(TONES[tone])
 			ok=true
-			msg=NAMES[tone]+"试光  ·  收起后恢复"
+			msg=NAMES[tone]+("试色 · 不改画布" if kind=="paint_bench" else "试光 · 收起后恢复")
 		"tea":
 			home.play_dock.choose(2)
 			close()
@@ -375,6 +375,8 @@ func act(op:String)->void:
 			msg="已把木料放进共享格"
 		_:return
 	_refresh(msg if ok else "已放满或状态有变，本次未提交")
+	# A synchronous ledger write or a slow frame may outlast the initial guard.
+	next_tap=Time.get_ticks_msec()+240
 
 func sync(main)->void:
 	home=main

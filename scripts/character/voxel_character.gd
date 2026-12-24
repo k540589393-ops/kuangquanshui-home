@@ -170,7 +170,9 @@ func set_appearance(person: String, outfit: String, person_design: Dictionary = 
 	if person not in ["sea", "pixel", "clay","moonhair","sketch"] or outfit not in ["apron", "toggle", "cape","moonlace"]:
 		return
 	var change_person: bool = pieces.get("hair")!=_pieces.get("hair") or person != _person or person_design != _person_design
-	var change_outfit := pieces!=_pieces or outfit != _outfit or outfit_design != _outfit_design
+	var change_outfit := outfit != _outfit or outfit_design != _outfit_design
+	for slot in ["blouse","skirt","shoes","anklet"]:
+		if pieces.get(slot,"base")!=_pieces.get(slot,"base"): change_outfit=true
 	if _style_mode == "upgraded" and not change_person and not change_outfit:
 		return
 	_pieces=pieces.duplicate()
@@ -219,8 +221,11 @@ func _dress(change_person: bool, change_outfit: bool) -> void:
 		if not bob.is_empty(): _ahoge_pivot.position=Vector3(0,40,-10)*Moon.UNIT
 		_mount(_tail_pivot, look.tail(false))
 		_mount(_tail_fin_pivot, look.tail(true))
-		look.fit_face(_face_mesh, _face_mat)
-		if _long_hair:
+		if not _long_hair:
+			look.fit_face(_face_mesh, _face_mat)
+		else:
+			_face_mesh.visible=true
+			_face_mesh.mesh=QuadMesh.new()
 			_face_mesh.mesh.size = Vector2(55,46)*Moon.UNIT
 			_face_mesh.position = Vector3(0,15.5,28.1)*Moon.UNIT
 			_face_mat.shader = preload("res://shaders/moon_face.gdshader")
@@ -251,6 +256,10 @@ func _dress(change_person: bool, change_outfit: bool) -> void:
 				extra.free()
 			_mount(leg,boot)
 		_motion.fit(self)
+		if _long_hair and not _bell_skirt:
+			_hair_back_pivot.rotation.y=0.
+			_hair_back_pivot.position.z=0.
+			_hair_back_pivot.scale.y=1.
 	# Keep crown and feet at the same heights when mixing the two proportions.
 	var factor := 1.0 if _long_hair == _bell_skirt else (0.714 if _long_hair else 1.40)
 	if _bob:
@@ -807,6 +816,10 @@ func _update_face_expression() -> void:
 			eff_blink=maxf(eff_blink,.48*smoothstep(.85,1.,sin(t*3.)))
 		elif _current_pose=="cat_play" and household_contact:
 			eff_happy=maxf(eff_happy,.68)
+		elif _current_pose in ["inspect_low","table_sit"] and _interact_mode.begins_with("local_"):
+			var glance := smoothstep(.2,.7,t)*(1.-smoothstep(.95,1.5,t))
+			eff_blink=maxf(eff_blink,.32*glance)
+			eff_mouth=maxf(eff_mouth,.12*glance)
 		elif _current_pose=="paint_inspect":
 			eff_blink=maxf(eff_blink,.23*smoothstep(.65,1.,sin(_anim_time*2.)))
 		elif _current_pose in ["paint","computer_type","read"]:
@@ -1173,6 +1186,7 @@ func _process(delta: float) -> void:
 				_blink_phase -= delta
 				_blink_eyelids.visible = _blink_phase > 0.0
 			else:
+				_blink_eyelids.visible=false
 				_blink_timer -= delta
 				if _blink_timer <= 0.0:
 					_blink_phase = 0.14

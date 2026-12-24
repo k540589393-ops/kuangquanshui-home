@@ -11,6 +11,13 @@ from pathlib import Path
 from home_storage import atomic_write_json
 
 
+def _suite(entry):
+    cases = entry.get("cases", [])
+    if not isinstance(cases, list) or entry.get("case_count", len(cases)) != len(cases):
+        raise ValueError("invalid_tool_cases")
+    return hashlib.sha256(json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
 def _replace(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
@@ -79,6 +86,9 @@ def publish(base, entry, data=None, *, expected="", restore=""):
                 return {"ok": False, "error": "tool_version_conflict"}
             snapshot = json.loads((root / (restore + ".json")).read_text())
             entry = snapshot["entry"]
+            # Older snapshots carry no digest. Validate the recorded count too.
+            if snapshot.get("suite", _suite(entry)) != _suite(entry):
+                return {"ok": False, "error": "tool_cases_changed"}
             entry["max_revision"] = max(int(old.get("max_revision",0)),int(old.get("revision",1)))
             data = base64.b64decode(snapshot["blob"], validate=True)
             if entry.get("id") != tid or entry.get("source_sha256") != restore or not entry.get("verified"):
@@ -94,11 +104,15 @@ def publish(base, entry, data=None, *, expected="", restore=""):
             return {"ok": False, "error": "source_changed_since_verification"}
         if old.get("verified") and not entry["verified"]:
             return {"ok": False, "error": "verified_tool_protected_save_draft_in_workspace"}
+        if old.get("verified") and not restore and any(c not in entry.get("cases", []) for c in old.get("cases", [])):
+            return {"ok": False, "error": "tool_cases_changed"}
         if old.get("verified") and sha != entry["source_sha256"]:
             archive = root / (sha + ".json")
-            if not archive.exists():
-                atomic_write_json(archive, {"entry": {k: v for k, v in old.items() if k != "available_versions"},
-                                            "blob": base64.b64encode(before).decode()})
+            if archive.exists() and base64.b64decode(json.loads(archive.read_text())["blob"], validate=True) != before:
+                return {"ok": False, "error": "tool_archive_conflict"}
+            # A second verification may have added cases to the same source.
+            atomic_write_json(archive, {"entry": {k: v for k, v in old.items() if k != "available_versions"},
+                                        "suite": _suite(old), "blob": base64.b64encode(before).decode()})
             if base64.b64decode(json.loads(archive.read_text())["blob"], validate=True) != before:
                 return {"ok": False, "error": "tool_archive_conflict"}
             versions = [sha] + versions

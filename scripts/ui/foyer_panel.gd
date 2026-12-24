@@ -173,7 +173,18 @@ func _post() -> void:
 	_flight.tween_callback(_slip.hide)
 
 
+var _refresh_id := 0
+
 func _refresh() -> void:
+	_refresh_id+=1
+	var revision:=_refresh_id
+	var scroll:=_scroll.scroll_vertical
+	var anchor:=""
+	var offset:=0.
+	for node in _list.get_children():
+		if scroll>0 and anchor=="" and node.position.y+node.size.y>scroll:
+			anchor=node.get_meta("letter","")
+			offset=scroll-node.position.y
 	for node in _list.get_children():
 		_list.remove_child(node)
 		node.queue_free()
@@ -186,6 +197,7 @@ func _refresh() -> void:
 	for note in letters:
 		var envelope := PanelContainer.new()
 		envelope.add_theme_stylebox_override("panel",_paper(Color("#f4f3e7"),Color("#e8dfca"),12))
+		envelope.set_meta("letter",note.id)
 		_list.add_child(envelope)
 		var content := VBoxContainer.new()
 		envelope.add_child(content)
@@ -195,7 +207,15 @@ func _refresh() -> void:
 		if note.reply != "":
 			content.add_child(_label("矿泉水的回信   ·   "+note.answered.replace("T"," ").left(16),15,Color("#236862")))
 			content.add_child(_label(note.reply,18,Color("#105f5d")))
-	_scroll.scroll_vertical = 0
+	if scroll<=0:return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not visible or revision!=_refresh_id:return
+	for node in _list.get_children():
+		if anchor!="" and node.get_meta("letter","")==anchor:
+			scroll=roundi(node.position.y+offset)
+			break
+	_scroll.scroll_vertical=scroll
 
 
 func dismiss() -> void:

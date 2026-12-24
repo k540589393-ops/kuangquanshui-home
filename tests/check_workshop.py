@@ -36,6 +36,8 @@ def check(root):
     var actor = main.character
     var start = actor.global_position
     main.desktop_mode.set_mode(0)
+    main._sync_desktop_toolbar()
+    main.play_dock.choose(6)
     main._desktop_action(4)
     var browser = main.workshop_panel.browser
     assert(browser.visible and browser._f.role=="desk")

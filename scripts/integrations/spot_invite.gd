@@ -103,7 +103,6 @@ func moving()->bool:
 func _offer(target:Dictionary) -> void:
 	home.company.sync_mode()
 	error=""
-	draft={}
 	if not home.handplay.allowed(true):
 		error="正在休息或勿扰"
 	elif pending() or doc.state=="walking" or doc.state=="declined":
@@ -121,6 +120,7 @@ func _offer(target:Dictionary) -> void:
 		return
 	else:
 		_try_local(target)
+		if error=="" and draft==target:draft={}
 	if error!="":home.play_dock.receipt(error)
 
 
@@ -229,7 +229,6 @@ func select_at(point: Vector2, direct:=false) -> bool:
 		return true
 	if not valid(target):
 		home.play_dock.receipt("这里不能停留")
-		draft={}
 		return false
 	error=""
 	draft=target

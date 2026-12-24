@@ -32,6 +32,17 @@ def check(root):
     ui = """
     root.size = Vector2i(1440,900)
     var before = main.character.global_position
+    var box=TestBox.new()
+    box._notes=[{"id":"a","seen":"","reply":""},{"id":"b","seen":"","reply":""}]
+    box.arrived("first")
+    assert(box._envelope=="a")
+    box._notes[0].seen="read"
+    box._envelope=""
+    box._visit=""
+    box.arrived("first")
+    assert(box._envelope=="")
+    box.arrived("second")
+    assert(box._envelope=="b")
     var panel = main.foyer_panel
     main.hud._text_size.pressed.emit()
     assert(main.hud.reading_mode)
@@ -61,7 +72,12 @@ def check(root):
     assert(main.autonomy.active_decision_id.is_empty() and main.character.global_position == before)
     assert(not main.character._is_walking and main.autonomy._pending_owner_event.is_empty())
 """
-    (root / "bridge_test.gd").write_text(HARNESS.replace("    main.http_bridge.bind_port", ui + "    main.http_bridge.bind_port"))
+    harness = HARNESS + """
+class TestBox extends "res://scripts/integrations/foyer.gd":
+    func _at_box(decision:String) -> bool:
+        return decision!=""
+"""
+    (root / "bridge_test.gd").write_text(harness.replace("    main.http_bridge.bind_port", ui + "    main.http_bridge.bind_port"))
     (root / "home").mkdir()
     env = {"PATH":os.environ["PATH"],"HOME":str(root / "home"),"LANG":"en_US.UTF-8","KQS_ROOM_URL":"http://127.0.0.1:1"}
     result = subprocess.run(["godot","--headless","--editor","--import"],cwd=root,env=env,

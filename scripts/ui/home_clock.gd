@@ -5,6 +5,12 @@ signal resume_requested
 const WEEK := ["周日","周一","周二","周三","周四","周五","周六"]
 const Outside := preload("res://scripts/integrations/outside.gd")
 var sky := {}
+var sky_source := Callable()
+
+# Recheck only the current civil slot on a commit. No timer or missed events.
+func current_sky() -> Dictionary:
+	if sky_source.is_valid():return sky_source.call()
+	return Outside.forecast(Time.get_datetime_dict_from_system())
 var ambience:=preload("window_sound.gd").new()
 var save_failed:=false
 var minute := -1

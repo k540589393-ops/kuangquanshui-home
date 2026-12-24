@@ -29,6 +29,12 @@ var _time := 0.0
 var _stride := 0.0
 var _wait := 0.0
 var _wave := 0.0
+var play_notice := ""
+var _notice_until := 0.0
+
+func _toy_notice(text:String) -> void:
+	play_notice=text
+	_notice_until=_time+2.6
 var _waves := {"guest":0.0,"resident":0.0}
 var _snack_wait := 0.0
 var _snacks := 0
@@ -60,7 +66,7 @@ func setup(room: RoomBuilder, neighbors: Node, actor: VoxelCharacter, lounge,
 func _read_lounge() -> void:
 	var state: Dictionary = _lounge.snapshot()
 	var count := int(state.get("snacks",0))
-	if count > _snacks:
+	if count > _snacks and _mode not in ["eat","nest","sleep","purr","play"]:
 		_wait = minf(_wait, 2.0)
 	_snacks = count
 	_guest = state.get("guest_seated",false)
@@ -88,11 +94,16 @@ func anchor() -> Node3D:
 func wave_toy(author: String) -> void:
 	if anchor() == null or author not in ["guest","resident"]:
 		return
+	if _waves[author]>0.:return
 	_waves[author] = 12.0
 	_wave = 12.0
+	if _mode=="play" or _intent=="play":return
 	var st := _room.cat_cycle(0.0)
-	if _spot.is_empty() and st.get("alertness") != "sleeping" and _mode not in ["purr","eat","play"] and _rng.randf() < 0.72:
-		_go(_home, "play")
+	if _spot.is_empty() and st.get("alertness") != "sleeping" and _mode not in ["purr","eat"]:
+		if _rng.randf() >= 0.72:
+			_toy_notice("这轮没跟着玩")
+		elif _go(_home,"play"):
+			play_notice=""
 
 
 func cancel_wave(author: String) -> void:
@@ -108,8 +119,9 @@ func _update_toy(delta: float) -> void:
 		_waves[key] = maxf(0.0,_waves[key]-delta)
 	_wave = maxf(_waves.guest,_waves.resident)
 	if _mode == "play":
-		_wait = _wave
-		if _wave <= 0:
+		_wait = minf(_wait,_wave)
+		if _wait <= 0:
+			if _wave>0.:_toy_notice("玩了一会儿，停下了")
 			_mode = "idle"
 	if _wave <= 0 and _intent == "play":
 		_intent = ""
@@ -182,6 +194,7 @@ func _plan(layout: Dictionary) -> void:
 	_intent = ""
 	places.scan(fixtures,_nav,_home)
 	if not (_on_spot or _flight!=0) or not places.spots.has(_spot) or _cell(_pos) not in places.spots[_spot].entry:
+		if _on_spot:places.leave(_spot)
 		_spot=""
 		_flight=0
 		_on_spot=false
@@ -380,7 +393,7 @@ func _arrive(awake: bool) -> void:
 		_mode = "near"
 	elif next == "play" and _wave > 0:
 		_mode = "play"
-		_wait = _wave
+		_wait = minf(_wait,_wave)
 		_yaw = _bed_yaw + 0.16
 	elif next == "eat" and _snack_wait <= 0 and _snacks > 0 and _lounge.consume_snack():
 		_mode = "eat"
@@ -491,6 +504,7 @@ func tick(delta: float) -> void:
 	if state.is_empty():
 		return
 	_time += delta
+	if _time>=_notice_until:play_notice=""
 	yarn.age+=delta
 	_wait = maxf(0,_wait-delta)
 	_update_toy(delta)

@@ -7,6 +7,7 @@ from check_room_roundtrip import server
 PROBE = """
     var lib=main.objects.Visitors
     var w=main.home_clock.sky
+    main.home_clock.sky_source=func():return w
     w.day="2026-03-16"
     w.hour=9
     main._next_clock_poll=Time.get_ticks_msec()+120000
@@ -30,6 +31,10 @@ PROBE = """
         assert(not main._house.shell.has_node("Caller"))
         main.company.mode="available"
         var order={"op":"greet_guest","token":g.id}
+        var saved_day=w.day
+        w.day="2027-01-01"
+        assert(not lib.change(main,state,f,order))
+        w.day=saved_day
         assert(not lib.change(main,state,{"role":"gallery","room_id":"bedroom"},order))
         assert(lib.change(main,state,f,order))
         assert(not lib.view(main,state,w,now+1810).has("guest"))

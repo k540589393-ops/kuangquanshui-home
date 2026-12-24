@@ -83,7 +83,33 @@ class MealRecovery(unittest.TestCase):
         self.assertEqual(self.settle()["values"], {"satiety": 50})
         self.assertEqual(self.path.read_bytes(), inventory)
 
+    def test_offset_log_with_local_clock(self):
+        end = dt.datetime.fromisoformat(END).astimezone(dt.timezone.utc)
+        append_jsonl(self.journal, dict(self.event, ended=end.isoformat().replace("+00:00", "Z")))
+        self.assertEqual(self.settle()["values"], {"satiety": 50})
+
+    def test_missing_portion_does_not_hide_valid_receipt(self):
+        self.save(self.event)
+        append_jsonl(self.journal, dict(self.event, meal_satiety=None))
+        self.assertEqual(self.settle()["values"], {"satiety": 50})
+        self.assertEqual(self.settle()["values"], {"satiety": 50})
+
+    def test_real_living_meal(self):
+        (self.base / "needs_policy.json").write_text('{"enabled":true,"mode":"living"}')
+        self.needs.unlink()
+        self.needs = self.needs.with_name("living.json")
+        with needs._journal(self.base, True) as st:
+            needs._select(st, ["satiety"], START)
+            st["values"]["satiety"] = 50
+            need_body.remember_use(st, self.record)
+            st["generation"] += 1
+        self._real_meal(70)
+
     def test_real_godot_half_meal_with_no_terminal_journal(self):
+        self._real_meal(50)
+
+    def _real_meal(self, expected):
+        before = json.loads(self.needs.read_text())["values"]
         root = self.base.resolve()
         scripts = root / "scripts" / "integrations"
         scripts.mkdir(parents=True)
@@ -117,8 +143,8 @@ func _initialize():
         saved = json.loads(self.path.read_text())
         self.assertEqual(saved["plates"][0]["halves"], 1)
         self.assertEqual(len(saved["meal_outbox"]), 1)
-        self.assertEqual(self.settle()["values"], {"satiety": 50})
-        self.assertEqual(self.settle()["values"], {"satiety": 50})
+        self.assertEqual(self.settle()["values"], dict(before, satiety=expected))
+        self.assertEqual(self.settle()["values"], dict(before, satiety=expected))
 
     def test_late_receipt_after_interrupted_save_and_normal_log(self):
         self.assertIn("cook1", self.settle()["pending"])

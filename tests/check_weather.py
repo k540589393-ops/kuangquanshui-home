@@ -21,6 +21,7 @@ PROBE = """
     held.small_tools={"pot":{"home":uid,"at":"手中"}}
     assert(outside.view(held,places,w,t).bird=="")
     main.home_clock.sky=w
+    main.home_clock.sky_source=func():return w
     s.garden.pots[uid].since=int(Time.get_unix_time_from_system())
     outside.sync(main,s,places)
     assert(main.find_child("Street",true,false)!=null)
@@ -29,6 +30,10 @@ PROBE = """
     assert(main.objects._save(original))
     var sill=places.fixture_window
     assert(not outside.change(main,s,sill,{"token":"yesterday"}))
+    var date=w.day
+    w.day="2027-01-01"
+    assert(not outside.change(main,s,sill,{"token":date}))
+    w.day=date
     assert(outside.change(main,s,sill,{"token":w.day}))
     assert(not outside.change(main,s,sill,{"token":w.day}))
     w.day="2026-03-30"

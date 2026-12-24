@@ -25,7 +25,9 @@ static func palette(slot: String, design: Dictionary) -> Array:
 			return preload("res://scripts/voxel/furniture_finish.gd").PALETTES[base].duplicate()
 		"light":
 			return LIGHTS[base].slice(0,3)
-	var colors: Array = preload("res://scripts/character/whale_look.gd").PALETTES[base]
+	# Match the base chosen by VoxelCharacter when a custom tint is applied.
+	var family:String={"moonhair":"sea","sketch":"sea","moonlace":"apron"}.get(base,base)
+	var colors: Array = preload("res://scripts/character/whale_look.gd").PALETTES[family]
 	return ["#"+colors[0].to_html(false),"#"+colors[1].to_html(false),"#"+colors[2].to_html(false)]
 
 

@@ -59,10 +59,10 @@ def overlap(base, since, now):
                 or doc.get("version") != 1 or not isinstance(doc.get("id"), str) or not doc["id"]
                 or not all(body.number(doc.get(k)) for k in ("duration", "until"))):
             return None
-        joined = dt.datetime.fromisoformat(doc["joined"])
+        joined = dt.datetime.fromtimestamp(body.instant(doc["joined"]))
         elapsed = doc["duration"]/1000
-        if not (dt.datetime.fromisoformat(since) <= joined <= now
-                and 300 <= elapsed <= min(7200, (now-joined).total_seconds()+2, doc["until"]-joined.timestamp()+2)):
+        if not (body.instant(since) <= joined.timestamp() <= now.timestamp()
+                and 300 <= elapsed <= min(7200, now.timestamp()-joined.timestamp()+2, doc["until"]-joined.timestamp()+2)):
             return None
         return {"token": hashlib.sha256(("together:"+doc["id"]).encode()).hexdigest(),
                 "kind": "together", "timestamp": (joined+dt.timedelta(minutes=5)).isoformat()}
@@ -87,12 +87,12 @@ def sample(base, st, now, events, awake):
         if token in processed:
             continue
         bucket = "cat" if kind.startswith("cat_") else kind
-        when = dt.datetime.fromisoformat(event["timestamp"])
-        age = (when - dt.datetime.fromisoformat(last.get(bucket, "1970-01-01T00:00:00"))).total_seconds()
+        when = body.instant(event["timestamp"])
+        age = when - body.instant(last[bucket]) if bucket in last else 1800
         weight = 1 if age >= 1800 else .25 if age >= 600 else 0
         changes = {}
         for key, gain in experiences.effects(kind, {"enjoyed":True, "felt_connected":True}).items():
-            if key not in st["enabled"] or event["timestamp"] < st["since"][key]:
+            if key not in st["enabled"] or when < body.instant(st["since"][key]):
                 continue
             before = st["values"][key]
             st["values"][key] = body.bounded(before + gain * weight * .5)
