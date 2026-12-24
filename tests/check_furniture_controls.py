@@ -99,10 +99,11 @@ def check(root):
             return apply(rid, [edit])["placements"][0]
         raise AssertionError("no cell")
 
-    def use(p, op, fail=False, **fields):
+    def use(p, op, fail=False, mode="", **fields):
         f = next(s for s in v["fixtures"] if s["uid"] == p["piece_id"])
         r = choose(action="daily_activity", room_id=f["room_id"], item_id=f["item_id"],
-                   facility=dict(uid=f["uid"], op=op, **fields), thought="PRIVATE")
+                   facility=dict(uid=f["uid"], op=op, **fields), thought="PRIVATE",
+                   **({"interaction_mode": mode} if mode else {}))
         assert not r.get("thought")
         if fail:
             assert not r["ok"], op
@@ -132,8 +133,10 @@ def check(root):
         oak = place("studio", item_id="oak", design_id="oak", rotation=90)
         teal = place("studio", item_id="teal", design_id="teal")
         lamp = place("studio", item_id="lamp", design_id="lamp")
-        use(oak,"open_door",True)
-        use(oak,"open_drawer")
+        use(oak,"open_door",True,mode="inspect_low")
+        use(oak,"open_drawer",True,mode="read")
+        use(oak,"craft",True,mode="inspect_low",name="PRIVATE",kind="书签")
+        use(oak,"open_drawer",mode="inspect_low")
         use(oak,"open_drawer",True)
         use(oak,"craft",name="PRIVATE",kind="书签")
         oid = next(k for k,val in v["objects"].items() if val["at"]=="hand")

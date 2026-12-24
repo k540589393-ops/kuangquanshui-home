@@ -36,6 +36,7 @@ var _guest := false
 var _save_in := 30.0
 var _saved: Variant
 var _save_ok := false
+var yarn:=preload("res://scripts/voxel/yarn.gd").new()
 var places := preload("res://scripts/voxel/cat_places.gd").new()
 var _spot := ""
 var _on_spot := false
@@ -69,6 +70,8 @@ func view(details:=true) -> Dictionary:
 	if anchor() == null:
 		return {"mode":"away", "label":"客厅暂不可见"}
 	var result:={"mode":_mode, "label":LABELS[_mode]}
+	if details and yarn.position!=yarn.OUT:result.yarn={"cell":[floori(yarn.position.x),floori(yarn.position.y)],"rolls":yarn.turns}
+	if yarn.age<1.25:result.label="碰到毛线球啦"
 	if _on_spot and _flight==0: result.using_piece=_spot
 	if details and (not places.spots.is_empty() or not places.recent.is_empty()):
 		result.furniture=places.view()
@@ -128,10 +131,12 @@ func refresh() -> void:
 	if _layout != layout:
 		_layout = layout.duplicate(true)
 		_plan(layout)
+		yarn.reseat(self)
 		if _mode in ["play","eat","walk"]:
 			_mode = "idle"
 	if _saved is Dictionary:
 		_restore(_saved)
+		if _save_ok:yarn.restore(self,_saved)
 		_saved = null
 		var phase: String = _room.cat_cycle(0.0).get("alertness","dozing")
 		_mode = {"awake":"idle", "dozing":"doze", "sleeping":"sleep"}[phase]
@@ -224,6 +229,7 @@ func _save() -> void:
 		doc.visits=places.uses
 		doc.recent=places.recent
 		if _on_spot: doc.resting=_spot
+	yarn.save(doc)
 	_save_ok=_store.save(doc)
 
 
@@ -353,6 +359,7 @@ func _move(delta: float) -> void:
 	_stride += _pos.distance_to(next)*12.0
 	_pos = next
 	_mode = "walk"
+	if yarn.touch(self,dir):_save_in=0.
 	if _pos == goal:
 		_steps.pop_front()
 
@@ -484,6 +491,7 @@ func tick(delta: float) -> void:
 	if state.is_empty():
 		return
 	_time += delta
+	yarn.age+=delta
 	_wait = maxf(0,_wait-delta)
 	_update_toy(delta)
 	_snack_wait = maxf(0,_snack_wait-delta)
@@ -535,3 +543,4 @@ func _present() -> void:
 	tabby.global_transform = _source.global_transform * Transform3D(basis,point)
 	cushion.get_node("Dish/Snack").visible = _snacks > 0 or _mode == "eat"
 	Rig.pose(_mesh,_mode,_time,_stride,_wave)
+	yarn.present(self)

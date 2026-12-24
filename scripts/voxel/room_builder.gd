@@ -578,12 +578,12 @@ func get_item_interaction_point(item_id: String, point_name: String = "default",
 				return {"ok": true, "position": part.to_global(surface * CatRig.VS), "normal": Vector3.UP}
 			"computer":
 				if point_name == "mouse":
-					local_pos = Vector3(14.0 * vs, 8.5 * vs, 7.0 * vs)
+					local_pos = Vector3(1.6 if VoxelFurnitureLibrary.visual_style=="classic" else 1.475, .90, .70)
 				elif point_name == "screen":
-					local_pos = Vector3(10.0 * vs, 11.8 * vs, 5.8 * vs)
+					local_pos = Vector3(1.,1.35,.40) if VoxelFurnitureLibrary.visual_style=="classic" else Vector3(1.,1.325,.60)
 				else:
 					# Exact keyboard center in _build_computer: AABB(0.6..1.4, 0.8..0.9, 0.6..0.8)
-					local_pos = Vector3(10.0 * vs, 8.5 * vs, 7.0 * vs)
+					local_pos = Vector3(1., .90, .70)
 				local_normal = Vector3(0.0, 0.0, 1.0)
 			"bookshelf":
 				local_pos = Vector3(7.5 * vs, 11.0 * vs, 6.5 * vs)

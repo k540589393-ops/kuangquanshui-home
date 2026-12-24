@@ -103,6 +103,9 @@ const TOOL_STEPS := {
 	"verify":["computer_type","整理验证结果"], "reuse":["computer_mouse","查看调用结果"],
 	"failure":["computer_observe","查看未通过的检查"], "restore":["computer_mouse","查看恢复的版本"]}
 var tool_step := ""
+var desk_feedback := preload("desk_feedback.gd").new()
+var desk_contact := false
+var mouse_hand := 1
 var tool_targets: Array[Vector3] = [Vector3.ZERO,Vector3.ZERO]
 var paint_step := ""
 var painting_low:=false
@@ -572,6 +575,8 @@ func set_interaction_context(room: RoomBuilder, item_id: String, mode: String = 
 	if _cat_contact_active and _interact_room != null:
 		_interact_room.set_cat_pet_reaction(false)
 		_cat_contact_active = false
+	desk_feedback.clear()
+	desk_contact=false
 	_interact_room = room
 	_interact_item_id = item_id
 	_interact_mode = mode
@@ -789,7 +794,23 @@ func _update_face_expression() -> void:
 		eff_blink = smoothstep(0.0,0.065,_blink_phase)*smoothstep(0.0,0.038,0.14-_blink_phase)
 	var eff_happy := 1.0 if is_happy else (clampf(_idle_face_happy, 0.0, 1.0) if idle_ok else 0.0)
 	var eff_mouth := (clampf(_lip_sync_amp, 0.0, 1.0) if _lip_sync_active else (clampf(_idle_face_mouth, 0.0, 1.0) if idle_ok else 0.0)) if not is_sleep else 0.0
-	if _current_pose=="eat" and not _lip_sync_active: eff_mouth=.42*_bite
+	if not _lip_sync_active and not _is_walking and not greeting_active() and not _private_use:
+		var t := _anim_time-_counter_started
+		if _current_pose=="eat":
+			eff_mouth=.42*_bite
+			eff_blink=maxf(eff_blink,.35*_bite)
+		elif _current_pose in ["tea_sip","water_sip"]:
+			var sip := smoothstep(2.65,3.25,t)*(1.-smoothstep(4.,4.55,t))
+			eff_blink=maxf(eff_blink,.86*sip)
+			eff_mouth=.21*sip
+		elif _current_pose=="wash_hands":
+			eff_blink=maxf(eff_blink,.48*smoothstep(.85,1.,sin(t*3.)))
+		elif _current_pose=="cat_play" and household_contact:
+			eff_happy=maxf(eff_happy,.68)
+		elif _current_pose in ["paint","computer_type","read"]:
+			eff_blink=maxf(eff_blink,.19*smoothstep(.5,1.,sin(t*1.8)))
+		elif quiet_rest and _current_pose=="lounge_sit":
+			eff_sleep=maxf(eff_sleep,rest_weight*.72)
 	_face_mat.set_shader_parameter("sleep_amount", eff_sleep)
 	_face_mat.set_shader_parameter("blink_amount", eff_blink)
 	_face_mat.set_shader_parameter("happy_amount", eff_happy)
@@ -1181,7 +1202,7 @@ func _process(delta: float) -> void:
 		if head.get("ok",false):
 			var dir: Vector3 = head.position - global_position
 			rotation.y = lerp_angle(rotation.y,atan2(dir.x,dir.z),minf(delta*7.0,1))
-	elif _has_look_target and _current_pose not in ["lounge_sit","tea_sip","cat_play","cat_feed"]:
+	elif _has_look_target and _current_pose not in ["lounge_sit","tea_sip","water_sip","cat_play","cat_feed"]:
 		var look_dir := _look_target - global_position
 		look_dir.y = 0.0
 		if look_dir.length_squared() > 0.01:
@@ -1250,9 +1271,19 @@ var fitting_target:=Vector3.ZERO
 var bath_stool:Node3D
 var bath_feet:Array[Node3D]=[]
 var piece_order:Dictionary={}
+var pocket_item:Node3D
+var pocket_original:Node3D
+var pocket_label:=""
 
 
 func clear_facility() -> void:
+	if is_instance_valid(pocket_original):pocket_original.show()
+	if is_instance_valid(pocket_item):
+		pocket_item.hide()
+		pocket_item.queue_free()
+	pocket_original=null
+	pocket_item=null
+	pocket_label=""
 	if is_instance_valid(bath_stool): bath_stool.position=preload("res://scripts/voxel/home_pieces.gd").STORED
 	bath_stool=null
 	for limb in bath_feet:
@@ -1489,6 +1520,9 @@ func _browse_furniture(delta:float)->void:
 
 func _use_piece(delta: float) -> void:
 	var elapsed := _anim_time-_counter_started
+	if facility_op in preload("res://scripts/integrations/still_life.gd").LABELS:
+		preload("res://scripts/integrations/still_life.gd").animate(self,elapsed,delta)
+		return
 	if preload("res://scripts/integrations/furniture_controls.gd").animate(self,elapsed,delta): return
 	var progress := clampf(elapsed/5.0,0.0,1.0)
 	var enter := smoothstep(0.02,0.28,progress)*(1.0-smoothstep(0.77,0.98,progress))
@@ -1738,7 +1772,10 @@ func _animate_limbs(delta: float = 0.016, travelled := 0.0, turn := 0.0) -> void
 		return
 	if _motion != null:
 		_motion.prepare(self)
+	desk_contact=false
 	_pose_targets(delta)
+	if _current_pose in desk_feedback.POSES or desk_feedback.layer!=null:
+		desk_feedback.update(self)
 	if _motion != null:
 		_motion.pose(self,delta,travelled,turn)
 	if _book_prop and _book_prop.visible and (not facility_op.is_empty() or _interact_mode=="local_read") and _current_pose in ["read","diary_read"]:
@@ -1767,7 +1804,7 @@ func _pose_targets(delta: float) -> void:
 	_right_leg.rotation = Vector3.ZERO
 
 	_painting_stance()
-	var is_contact_pose := (not _is_walking) and (_current_pose in ["lounge_sit","tea_sip","cat_play","cat_feed","pet_cat", "computer_type", "computer_mouse", "paint", "cook", "wash_food", "wash_hands", "eat", "table_sit","split_food","plate_food"]
+	var is_contact_pose := (not _is_walking) and (_current_pose in ["lounge_sit","tea_sip","water_sip","cat_play","cat_feed","pet_cat", "computer_type", "computer_mouse", "paint", "cook", "wash_food", "wash_hands", "eat", "table_sit","split_food","plate_food"]
 			or _reading_seat or (_current_pose == "inspect_low" and (_kitchen_op != "" or not facility_op.is_empty())))
 	if not is_contact_pose:
 		_contact_offset = _contact_offset.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
@@ -1806,7 +1843,7 @@ func _pose_targets(delta: float) -> void:
 		_right_ear_pivot.rotation.z = -flutter
 
 	match _current_pose:
-		"lounge_sit","tea_sip","cat_play","cat_feed":
+		"lounge_sit","tea_sip","water_sip","cat_play","cat_feed":
 			_lounge_actions.animate(self,delta)
 		"cook", "wash_food", "eat", "wash_hands", "table_sit", "split_food", "plate_food":
 			_use_counter(delta)
@@ -1994,14 +2031,17 @@ func _pose_targets(delta: float) -> void:
 				var kb_info := _interact_room.get_item_interaction_point(_interact_item_id, "keyboard")
 				if kb_info.get("ok", false):
 					var kb_pt: Vector3 = kb_info["position"]
-					_step_body_for_contact(kb_pt, 0.24 if tool_step.is_empty() else .42, 0.0, delta)
-					var right_vec := global_transform.basis.x
-					var tap_l := Vector3(0.0, sin(_anim_time * 13.0) * 0.015, 0.0)
-					var tap_r := Vector3(0.0, -sin(_anim_time * 13.0) * 0.015, 0.0)
-					_aim_arm_at_world(_left_arm, kb_pt - right_vec * 0.14 + tap_l)
-					_aim_arm_at_world(_right_arm, kb_pt + right_vec * 0.14 + tap_r)
-					tool_targets[0]=kb_pt-right_vec*.14+tap_l
-					tool_targets[1]=kb_pt+right_vec*.14+tap_r
+					var t:=_anim_time-_counter_started
+					_step_body_for_contact(kb_pt,.40,0.,delta)
+					var across: Vector3 = Vector3.UP.cross(kb_info.normal).normalized()
+					if across.dot(global_basis.x)<0:across=-across
+					for hand in 2:
+						var side:=float(2*hand-1)
+						var stroke:=side*sin(15.*t)
+						tool_targets[hand]=kb_pt+across*(side*.15+.052*sin(4.2*t+hand)) \
+							+Vector3.UP*(.04+.025*stroke)+kb_info.normal*.032*cos(t*5.+hand)
+						_aim_arm_at_world(_left_arm if hand==0 else _right_arm,tool_targets[hand])
+					desk_contact=true
 					kb_ok = true
 			if not kb_ok:
 				_body_root.position.y = 0.0
@@ -2013,16 +2053,17 @@ func _pose_targets(delta: float) -> void:
 				var m_info := _interact_room.get_item_interaction_point(_interact_item_id, "mouse")
 				if m_info.get("ok", false):
 					var m_pt: Vector3 = m_info["position"]
-					_step_body_for_contact(m_pt, 0.26 if tool_step.is_empty() else .43, 0.0, delta)
-					var click:=0.0
-					if tool_step in ["reuse","restore"]:
-						var t:=_anim_time-_counter_started
-						click=.027*(exp(-pow((t-1.2)/.13,2.0))+exp(-pow((t-1.55)/.13,2.0)))
-						_head_pivot.rotation.x=.06-.14*smoothstep(1.6,2.4,t)
-					tool_targets[1]=m_pt + Vector3(sin(_anim_time * 3.8) * 0.03, -click, 0.0)
-					_aim_arm_at_world(_right_arm,tool_targets[1])
-					_left_arm.rotation.x = -0.45
-					if tool_step.is_empty(): _head_pivot.rotation.x = 0.05
+					var t:=_anim_time-_counter_started
+					var across: Vector3 = Vector3.UP.cross(m_info.normal).normalized()
+					_step_body_for_contact(m_pt,.40,0.,delta)
+					var click:=.022*(exp(-pow((t-1.2)/.13,2.0))+exp(-pow((t-1.55)/.13,2.0)))
+					_head_pivot.rotation.x=.06-.14*smoothstep(1.6,2.4,t)
+					mouse_hand=1 if across.dot(global_basis.x)>=0. else 0
+					tool_targets[mouse_hand]=m_pt+across*.047*sin(t*2.1)+m_info.normal*.03*cos(t*2.7)+Vector3.UP*(.039-click)
+					desk_contact=true
+					_aim_arm_at_world(_right_arm if mouse_hand else _left_arm,tool_targets[mouse_hand])
+					var other := _left_arm if mouse_hand else _right_arm
+					other.rotation = Vector3(-.45,0,0)
 					_head_pivot.rotation.z = sin(_anim_time * 1.6) * 0.04
 					return
 			_body_root.position.y = 0.0

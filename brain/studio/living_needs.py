@@ -3,7 +3,7 @@ import datetime as dt
 import hashlib
 import json
 
-from . import need_body as body
+from . import need_body as body, need_interests
 from . import need_experiences as experiences
 
 GUIDE = """
@@ -97,6 +97,7 @@ def sample(base, st, now, events, awake):
             before = st["values"][key]
             st["values"][key] = body.bounded(before + gain * weight * .5)
             changes[key] = st["values"][key] - before
+        need_interests.remember(st, event, changes)
         if age >= 0:
             last[bucket] = event["timestamp"]
         processed[token] = event["timestamp"]

@@ -50,7 +50,10 @@ class ActionContext:
     kitchen_pid: int | None = None
     kitchen_stock: dict | None = None
     facility_rev: int | None = None
+    facility_view: dict | None = None
     shared_items: list | None = None
+    surfaces: dict | None = None
+    observations: list | None = None
     canvas_versions: dict | None = None
     meal_sources: dict | None = None
     desktop_entry: dict | None = None

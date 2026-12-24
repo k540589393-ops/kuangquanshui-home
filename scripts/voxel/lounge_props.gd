@@ -6,7 +6,7 @@ const OAK := Color("#b97857")
 const HONEY := Color("#eca854")
 
 
-static func cup(guest: bool) -> Node3D:
+static func cup(guest: bool, water := false) -> Node3D:
 	var v := VoxelMeshBuilder.new(0.022)
 	var glaze := Color("#f58e71") if guest else JADE
 	v.fill_box(-2,0,-2,2,0,2,glaze.darkened(0.22))
@@ -14,8 +14,8 @@ static func cup(guest: bool) -> Node3D:
 	v.fill_box(-2,1,-3,2,5,3,glaze)
 	v.fill_box(-3,5,-2,3,5,2,MILK)
 	v.fill_box(-2,5,-3,2,5,3,MILK)
-	v.fill_box(-2,5,-2,2,5,2,Color("#b7632e"))
-	v.fill_box(-1,5,1,0,5,1,HONEY)
+	v.fill_box(-2,5,-2,2,5,2,Color("#92ddff") if water else Color("#b7632e"))
+	v.fill_box(-1,5,1,0,5,1,MILK if water else HONEY)
 	v.fill_box(4,1,0,5,4,0,MILK)
 	v.clear_box(4,2,0,4,3,0)
 	v.set_voxel(-1,3,3,MILK)

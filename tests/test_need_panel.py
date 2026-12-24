@@ -219,14 +219,41 @@ func run() -> void:
 	var living=journal.duplicate(true)
 	living.enabled=["satiety","energy","cleanliness","fun","company"]
 	living.policy={"revision":1,"allowed":living.enabled,"mode":"living"}
+	living.readings={"satiety":{"water":66,"food_groups":["果蔬","PRIVATE"]},"energy":{"sleepiness":31,"strain":11,"rest_minutes":32,"bed_minutes":20},"cleanliness":{"hands":90,"clothes":75}}
+	living.experience={"fun":{"variety":3,"repeated":1},"company":{"count":2}}
+	living.environment={"warmth":22,"light":"柔光","sound":"雨声","occupied":2,"comfort":90}
+	living.details={"fun":{"growth":{"interests":1,"skills":3},"self":{"inspiration":"PRIVATE"}}}
 	living.values={"satiety":82,"energy":11,"cleanliness":61,"fun":53,"company":50}
 	write_fixture("res://data/.needs/living.json",living)
 	press_n()
 	assert(panel.visible and panel._values==living.values)
+	assert(panel.consume(panel.get_global_rect().get_center()) and panel.visible)
 	assert(not "levels" in main.http_bridge._handle_get_state())
+	assert(panel._lines.size()==8 and "66" in panel._lines[0] and "PRIVATE" not in str(panel._lines))
+	assert(main.http_bridge._handle_capture_preview({}).error == "private_overlay")
+	living.readings.satiety.water=50
+	write_fixture("res://data/.needs/living.json",living)
+	panel._process(.6)
+	assert("50" in panel._lines[0])
+	var desktop_size=Vector2i(1280,800)
+	root.size=Vector2i(360,450)
+	await process_frame
+	assert(root.get_visible_rect().encloses(panel.get_global_rect()))
+	root.size=desktop_size
+	await process_frame
+	assert(panel.consume(panel.get_global_rect().position+Vector2(panel.size.x-20,24)))
+	assert_closed()
+	main._on_desktop_mode_changed(MacOSDesktopMode.Mode.WALLPAPER_PINNED,"")
 	press_n()
+	assert(panel.visible and main.hud.is_hud_hidden())
+	main._check_need_panel()
+	assert(panel.visible)
+	var point=panel.get_global_rect().position+Vector2(panel.size.x-20,24)
+	main._wallpaper_click((int(point.x/root.size.x*10000)<<16)+int(point.y/root.size.y*10000))
+	assert_closed()
+	main._on_desktop_mode_changed(MacOSDesktopMode.Mode.WINDOWED,"")
 	pin()
-	assert(panel.pinned and panel._values==living.values)
+	assert(panel.pinned and panel._values==living.values and panel._lines.is_empty())
 	pin()
 	assert_closed()
 	DirAccess.remove_absolute("res://data/.needs/living.json")

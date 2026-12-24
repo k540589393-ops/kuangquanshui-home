@@ -20,6 +20,7 @@ const ICONS := {
 }
 
 var _values := {}
+var _lines: Array[String] = []
 var pinned := false
 var _wallpaper := false
 var _columns := 5
@@ -54,6 +55,7 @@ func _check_visibility() -> void:
 func dismiss() -> void:
 	pinned = false
 	_values.clear()
+	_lines.clear()
 	if not visible:
 		return
 	hide()
@@ -64,6 +66,15 @@ func dismiss() -> void:
 
 func _after_draw() -> void:
 	capture_blocked = visible
+
+
+func consume(point: Vector2) -> bool:
+	if pinned or not is_visible_in_tree() or not get_global_rect().has_point(point):
+		return false
+	var local := get_global_transform().affine_inverse()*point
+	if local.y < 42 and local.x > size.x-115:
+		dismiss()
+	return true
 
 
 func toggle() -> void:
@@ -96,10 +107,14 @@ func _arrange() -> void:
 		return
 	var screen := get_viewport_rect().size
 	if not pinned:
-		scale = Vector2.ONE
-		size = Vector2(290, 58 + 30 * _values.size())
-		position = Vector2(roundf((screen.x - size.x) / 2.0), 86)
+		var extra := 0 if _lines.is_empty() else 32 + 25 * _lines.size()
+		size = Vector2(290 if extra == 0 else 396, 58 + 30 * _values.size() + extra)
+		var ratio := minf(1.,minf((screen.x - 12) / size.x, (screen.y - 18) / size.y))
+		scale = Vector2.ONE * maxf(.01,ratio)
+		var x0 := screen.x-size.x-24 if screen.x>=1100 and not _lines.is_empty() else roundf((screen.x-size.x*scale.x)*.5)
+		position = Vector2(x0, minf(36, (screen.y-size.y*scale.y)*.5))
 		return
+	scale = Vector2.ONE
 	var factor := clampf(minf(screen.x / 1280.0, screen.y / 800.0) * get_window().content_scale_factor, 0.9, 2.0)
 	var bottom := 108.0
 	var left := 12.0
@@ -147,11 +162,13 @@ func _process(delta: float) -> void:
 
 func _refresh() -> void:
 	_poll = 0.5
+	var old := _lines.duplicate()
+	_lines.clear()
 	var values := _read_values()
 	if values.is_empty():
 		dismiss()
 		return
-	if visible and _values == values:
+	if visible and _values == values and old == _lines:
 		if pinned:
 			_arrange()
 		return
@@ -223,7 +240,54 @@ func _read_values() -> Dictionary:
 			result[key] = roundi(value)
 		else:
 			return {}
+	if not pinned and mode == "living":
+		_detail(state)
 	return result
+
+
+func _num(row: Dictionary, key: String) -> String:
+	var v = row.get(key)
+	return str(roundi(v)) if _number(v) and v >= 0 and v < 100000 else "—"
+
+
+func _dict(row: Dictionary, key: String) -> Dictionary:
+	return row[key] if row.get(key) is Dictionary else {}
+
+
+func _detail(state: Dictionary) -> void:
+	var readings := _dict(state,"readings")
+	var events := _dict(state,"experience")
+	if "satiety" in state.enabled:
+		var food := _dict(readings,"satiety")
+		var groups := PackedStringArray()
+		if food.get("food_groups") is Array:
+			for g in ["主食","蛋白","果蔬","甜点","简餐"]:
+				if g in food.food_groups: groups.append(g)
+		_lines.append("水分  %s     近期饮食  %s" % [_num(food,"water"),"、".join(groups) if groups.size() else "暂无记录"])
+		if food.has("meal_minutes_ago"):
+			_lines.append("距上次进食  %s 分钟" % _num(food,"meal_minutes_ago"))
+	if "energy" in state.enabled:
+		var energy := _dict(readings,"energy")
+		_lines.append("困意  %s     疲劳  %s     最近休息  %s 分钟" % [_num(energy,"sleepiness"),_num(energy,"strain"),_num(energy,"rest_minutes")])
+		if energy.has("bed_minutes"):
+			_lines.append("其中在床上  %s 分钟     精力恢复  %s / 小时" % [_num(energy,"bed_minutes"),_num(energy,"recovery_per_hour")])
+	if "cleanliness" in state.enabled:
+		var clean := _dict(readings,"cleanliness")
+		var env := _dict(state,"environment")
+		_lines.append("手部  %s     衣物  %s     舒适  %s" % [_num(clean,"hands"),_num(clean,"clothes"),_num(env,"comfort")])
+		if env.get("light") in ["灯光","日光","柔光","昏暗"] and env.get("sound") in ["雨声","安静","操作声"]:
+			_lines.append("上次所在房间   %s℃  ·  %s  ·  %s  ·  桌上 %s 件" % [_num(env,"warmth"),env.light,env.sound,_num(env,"occupied")])
+		if _number(env.get("free_percent")):
+			_lines.append("桌面可用位置  %s%%" % _num(env,"free_percent"))
+	if "fun" in state.enabled:
+		var fun := _dict(events,"fun")
+		var growth := _dict(_dict(_dict(state,"details"),"fun"),"growth")
+		_lines.append("近一天活动  %s 类     最近同类连续  %s 次" % [_num(fun,"variety"),_num(fun,"repeated")])
+		if not growth.is_empty():
+			_lines.append("自记兴趣  %s 项     练习记录  %s 类" % [_num(growth,"interests"),_num(growth,"skills")])
+	if "company" in state.enabled:
+		var social := _dict(events,"company")
+		_lines.append("近一天共同经历  %s 次     独处不扣分" % _num(social,"count"))
 
 
 func _draw() -> void:
@@ -232,18 +296,24 @@ func _draw() -> void:
 		_draw_strip()
 		return
 	draw_string(_font, Vector2(18, 28), "生活状态", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, INK)
-	draw_string(_font, Vector2(110, 27), "仅本机  ·  N 收起", HORIZONTAL_ALIGNMENT_RIGHT, 162, 12, MUTED)
+	draw_string(_font, Vector2(size.x-180, 27), "仅本机  ·  N 收起  ×", HORIZONTAL_ALIGNMENT_RIGHT, 162, 12, MUTED)
 	var y := 58
 	for key in _values:
 		draw_string(_font, Vector2(18, y), LABELS[key], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, INK)
 		var value = _values[key]
 		var label := "未自评" if value == null else "%s  %d" % [PHRASES[key][0 if value<30 else 1 if value<60 else 2],value]
-		draw_string(_font, Vector2(180, y), label, HORIZONTAL_ALIGNMENT_RIGHT, 94, 13, MUTED)
+		draw_string(_font, Vector2(size.x-110, y), label, HORIZONTAL_ALIGNMENT_RIGHT, 94, 13, MUTED)
 		if value != null:
-			draw_line(Vector2(68, y - 5), Vector2(172, y - 5), Color("#dcece9"), 6, true)
+			draw_line(Vector2(68, y - 5), Vector2(size.x-118, y - 5), Color("#dcece9"), 6, true)
 			if value > 0:
-				draw_line(Vector2(68, y - 5), Vector2(68 + 1.04 * value, y - 5), Color(COLORS[key]), 6, true)
+				draw_line(Vector2(68, y - 5), Vector2(68 + (size.x-186) * value / 100., y - 5), Color(COLORS[key]), 6, true)
 		y += 30
+	if not _lines.is_empty():
+		draw_line(Vector2(18,y-12), Vector2(size.x-18,y-12), Color("#cce6df"), 1)
+		draw_string(_font, Vector2(18,y+8), "生活细节   ·   本机模拟估算", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEAL)
+		for line in _lines:
+			y += 25
+			draw_string(_font,Vector2(18,y+8),line,HORIZONTAL_ALIGNMENT_LEFT,size.x-36,15,INK)
 
 
 func _block(at: Vector2, span: Vector2, color: Color) -> void:

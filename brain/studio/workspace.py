@@ -157,6 +157,14 @@ def code_workspace(ctx: ActionContext, plan: dict) -> ActionResult:
             if ctx.shared_items is None:
                 raise ValueError("shared_items_unavailable")
             options["shared_items"] = ctx.shared_items
+        if plan.get("read_surfaces") is True:
+            if ctx.surfaces is None:
+                raise ValueError("surfaces_unavailable")
+            options["surfaces"] = ctx.surfaces
+        if plan.get("read_observations") is True:
+            if ctx.observations is None:
+                raise ValueError("observations_unavailable")
+            options["observations"] = ctx.observations
         if plan.get("read_kitchen_stock") is True:
             if ctx.kitchen_stock is None:
                 raise ValueError("kitchen_stock_unavailable")

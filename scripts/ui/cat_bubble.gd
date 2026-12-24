@@ -2,7 +2,7 @@ extends Control
 
 # Derived from the visible cat, with no copy of the invitation or any notes.
 const Icons := preload("bubble_icons.gd")
-const ICON := {"perch":"cat","nest":"sleep","leap":"cat","walk":"cat","idle":"cat","purr":"cat","eat":"bowl","play":"wand","near":"sofa","sleep":"sleep","doze":"sleep"}
+const ICON := {"roll":"cat","perch":"cat","nest":"sleep","leap":"cat","walk":"cat","idle":"cat","purr":"cat","eat":"bowl","play":"wand","near":"sofa","sleep":"sleep","doze":"sleep"}
 var _home
 var _speech
 var _mode := ""
@@ -44,8 +44,9 @@ func _place(delta: float) -> bool:
 	if screen.x < 80 or screen.y < 116 or not Rect2(Vector2.ZERO,screen).has_point(anchor):
 		return false
 	var v: Dictionary = cat.view(false)
-	if v.mode != _mode:
-		_mode = v.mode
+	var cue:String="roll" if cat.yarn.age<1.25 else v.mode
+	if cue != _mode:
+		_mode = cue
 		_age = 0
 	_age += delta
 	var phase := int(_age * 2.0)%2

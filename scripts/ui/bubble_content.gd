@@ -3,7 +3,7 @@ extends RefCounted
 ## A bubble describes something visible. It never reads the private thought
 ## label, personal notes, memories, motives, or the contents of the fridge.
 const EVERYDAY := {
-	"lounge_sit":["sofa","沙发小坐"], "tea_sip":["tea","捧杯喝茶"],
+	"lounge_sit":["sofa","沙发小坐"], "tea_sip":["tea","捧杯喝茶"], "water_sip":["tea","捧杯喝水"],
 	"cat_play":["wand","挥动逗猫棒"], "cat_feed":["bowl","往碗里放猫零食"],
 	"watch_cat":["cat","看小橘猫"], "pet_cat":["cat","摸摸小橘猫"],
 	"read":["book","翻书中"], "diary_read":["book","翻看日记"], "diary_write":["book","写日记"],
@@ -39,6 +39,12 @@ static func activity(actor, life, kind: String) -> Array:
 		return []
 	# A restored or finished activity can retain the last pose for a long time.
 	var live: bool = not life._active_event_id.is_empty() and life._active_reached_target
+	if pose in ["tea_sip","water_sip"]:
+		if not live: return []
+		var time: float = actor._anim_time-actor._counter_started
+		if time<1.25: return ["tea","双手捧杯"]
+		if time>5.45: return ["tea","放下杯子"]
+		return EVERYDAY[pose]
 	if live and kind=="computer" and not actor.tool_step.is_empty():
 		var step:Array=actor.TOOL_STEPS[actor.tool_step]
 		if pose==step[0]: return ["book" if actor.tool_step=="inspect" else "code",step[1]]
@@ -74,6 +80,12 @@ static func activity(actor, life, kind: String) -> Array:
 		elif op in library.Textiles.LABELS: icon="sofa" if op.ends_with("throw") or op=="flip_cushion" else "box"
 		if op in library.ExhibitRoom.LABELS: icon="sofa" if op in ["turn_stool","sit_stool"] else "paint"
 		if op in library.Folio.LABELS or (op in library.StudyAids.LABELS and op not in library.StudyAids.SHELF): icon="code"
+		if op in library.Still.LABELS:
+			var id:String=actor.piece_order.get("object_id","")
+			if library.Still.NAMES.has(id):
+				if actor.pocket_label!="":return [library.Still.ICONS[id],actor.pocket_label]
+				var verb:String={"pack_keepsake":"收回","place_keepsake":"放下","use_keepsake":"使用","tidy_keepsake":"整理"}[op]
+				return [library.Still.ICONS[id],verb+library.Still.NAMES[id]]
 		if library.pose(op)=="paint_inspect": icon="paint"
 		if op=="watch_bird": icon="sofa"
 		var elapsed:float=actor._anim_time-actor._counter_started

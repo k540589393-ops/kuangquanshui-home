@@ -71,11 +71,14 @@ def check(root):
         token=m["incoming"]["id"]
         m=use("gift_accept",token=token,slot=3)
         assert m["items"][token]["kind"]=="蓝鲸摆件"
+        assert m["items"][token]["origin"]["from"]=="guest"
+        assert m["items"][token]["origin"]["material"]=="蓝鲸摆件"
         assert m["receipts"][-1]["note"]=="FROM_PLAYER"
         use("gift_accept",False,token=token,slot=4)
         m=use("shop_buy",kind="木料",slot=2)
         wood=next(k for k in m["items"] if k!=token)
         assert use("gift_craft",object_id=wood)["items"][wood]["kind"]=="木雕鲸"
+        assert refresh()["items"][wood]["origin"]["material"]=="木料"
         args=dict(object_id=wood,note="SURPRISE")
         draft=use("gift_wrap",wrap="薄荷",**args)["outgoing"]
         assert draft["state"]=="draft"

@@ -821,6 +821,15 @@ func finish(decision_id: String, evidence: Dictionary = {}) -> Dictionary:
 		"simple":
 			result.satiety = 40
 	if result.has("satiety"):
+		var foods: Array = order.plate.get("ingredients", []).duplicate()
+		if order.plate.get("side", "") != "": foods.append(order.plate.side)
+		var groups: Array = []
+		for food in foods:
+			var group := "主食" if food in ["米饭","面条"] else ("蛋白" if food in ["鸡蛋","豆腐","牛奶","奶酪"] else ("果蔬" if food in ["番茄","蘑菇","香蕉","草莓","辣椒"] else "甜点"))
+			if group not in groups: groups.append(group)
+		if order.op == "simple": groups = ["简餐"]
+		result.meal_groups = groups
+		evidence.meal_groups = groups
 		Dining.resident_meal(next, _now())
 		if evidence.get("decision_id") == decision_id:
 			MealReceipt.append(next, _path.get_base_dir().get_base_dir(), evidence, result.satiety)

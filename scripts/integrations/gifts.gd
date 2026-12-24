@@ -24,6 +24,11 @@ static func _finish(m:Dictionary,key:String,status:String) -> void:
 		"delivered":parcel.get("delivered",""),"finished":Time.get_datetime_string_from_system()}
 	if status=="accepted":
 		record.merge({"kind":parcel.kind,"wrap":parcel.wrap,"note":parcel.note})
+		if key=="outgoing":
+			var source:Dictionary=m.items.get(parcel.item,{}).get("origin",{})
+			var material:String=source.get("material","")
+			if source.get("from")=="guest" and CRAFT.get(material)==parcel.kind:
+				record.shared_material=material
 	if not m.has("receipts"): m.receipts=[]
 	m.receipts.append(record)
 	m.receipts=m.receipts.slice(-64)
@@ -67,7 +72,8 @@ static func change(objects,state:Dictionary,m:Dictionary,f:Dictionary,o:Dictiona
 			if gift.get("uid")!=f.uid or gift.id!=o.get("token") or gift.state!="delivered": return false
 			if o.op=="gift_accept":
 				if not objects.Market._free(objects,state,f,o.get("slot")) or o.slot==1 or m.items.has(gift.id): return false
-				m.items[gift.id]={"kind":gift.kind,"slot":o.slot,"at":f.uid}
+				m.items[gift.id]={"kind":gift.kind,"slot":o.slot,"at":f.uid,
+					"origin":{"from":"guest","material":gift.kind,"received":Time.get_datetime_string_from_system()}}
 				_finish(m,"incoming","accepted")
 			else:
 				_finish(m,"incoming","declined")
@@ -99,8 +105,8 @@ static func guest(objects,uid:String,op:String,id:String,kind:="",wrap:="",note:
 			if out.get("uid")!=uid or out.id!=id or out.state!="delivered": return false
 			if op=="accept":
 				if not m.items.has(out.item): return false
-				m.items.erase(out.item)
 				_finish(m,"outgoing","accepted")
+				m.items.erase(out.item)
 			else:
 				_finish(m,"outgoing","declined")
 		_: return false

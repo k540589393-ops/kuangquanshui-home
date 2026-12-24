@@ -5,6 +5,8 @@ signal resume_requested
 const WEEK := ["周日","周一","周二","周三","周四","周五","周六"]
 const Outside := preload("res://scripts/integrations/outside.gd")
 var sky := {}
+var ambience:=preload("window_sound.gd").new()
+var save_failed:=false
 var minute := -1
 var date := ""
 var time_text := ""
@@ -17,7 +19,10 @@ var _button := StyleBoxFlat.new()
 
 func _ready() -> void:
 	hide()
-	mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(ambience)
+	mouse_filter = MOUSE_FILTER_STOP
+	mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	tooltip_text="点左边的天气图标开关窗边环境音。天气是小屋本地模拟。"
 	_font.font_names = PackedStringArray(["PingFang SC","Noto Sans CJK SC"])
 	_font.font_weight = 600
 	_plate.bg_color = Color("#fffaf0fa")
@@ -65,8 +70,6 @@ func sync(strip: Control, automatic: bool) -> void:
 	if not visible: return
 	if automatic != synced:
 		synced = automatic
-		mouse_filter = MOUSE_FILTER_IGNORE if synced else MOUSE_FILTER_STOP
-		mouse_default_cursor_shape = CURSOR_ARROW if synced else CURSOR_POINTING_HAND
 		queue_redraw()
 	scale = strip.scale
 	var bounds := strip.get_global_rect()
@@ -75,7 +78,10 @@ func sync(strip: Control, automatic: bool) -> void:
 
 func activate(point: Vector2) -> bool:
 	if not is_visible_in_tree() or not get_global_rect().has_point(point): return false
-	if not synced: resume_requested.emit()
+	if (get_global_transform().affine_inverse()*point).x<48:
+		save_failed=not ambience.toggle()
+		queue_redraw()
+	elif not synced: resume_requested.emit()
 	return true
 
 
@@ -87,7 +93,9 @@ func _gui_input(event: InputEvent) -> void:
 
 func _draw() -> void:
 	draw_style_box(_plate,Rect2(Vector2.ZERO,size))
-	var center := Vector2(27,27)
+	var center := Vector2(25,18)
+	var sound:String="声开" if ambience.enabled else "声关"
+	draw_string(_font,Vector2(4,48),"只读" if save_failed else sound,HORIZONTAL_ALIGNMENT_CENTER,42,13,Color("#137671") if ambience.enabled else Color("#516983"))
 	if sky.get("weather","晴")!="晴":
 		var cloud:=Color("#7695b4" if period!="night" else "#65749d")
 		draw_circle(center+Vector2(-8,-1),6,cloud,true,-1,true)
@@ -109,7 +117,8 @@ func _draw() -> void:
 			var axis := Vector2.RIGHT.rotated(i*PI/4)
 			draw_line(center+axis*11,center+axis*14,tint,2,true)
 	draw_string(_font,Vector2(48,36),time_text,HORIZONTAL_ALIGNMENT_CENTER,76,25,Color("#24425c"))
-	draw_string(_font,Vector2(131,33),date,HORIZONTAL_ALIGNMENT_CENTER,108,15,Color("#325564"))
+	var subtitle:String=date if sky.get("holiday","").is_empty() else date.left(6)+" "+sky.holiday
+	draw_string(_font,Vector2(131,33),subtitle,HORIZONTAL_ALIGNMENT_CENTER,108,15,Color("#325564"))
 	if synced:
 		var phase_name: String = {"morning":"晨光","sunny":"白天","golden":"黄昏","night":"夜晚"}.get(period,"")
 		if not sky.is_empty(): phase_name=sky.season+"·"+sky.weather

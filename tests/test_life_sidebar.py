@@ -14,6 +14,18 @@ func check():
     var side = preload("res://life_sidebar.gd").new()
     root.add_child(side)
     var r = side.history
+    var n={"author":"resident","until":8,"status":"pending","note":"SECRET"}
+    var k={"dining":{"invite":n},"market":{"outgoing":{"state":"draft","note":"SECRET"}}}
+    var l={"invite":n.duplicate()}
+    assert(side._waiting(k,l,2)==["同桌","客厅"])
+    k.market.outgoing.state="delivered"
+    assert(side._waiting(k,l,2)==["同桌","客厅","礼物"])
+    n.author="guest"
+    assert(side._waiting(k,l,2)==["客厅","礼物"])
+    assert(side._waiting(k,l,8)==["礼物"])
+    side._letters=["她的请求","她的分享","同桌","客厅","礼物"]
+    assert(side._letter_rect(4).end.x<=300 and side._letter_rect(0).size.x>=45)
+    side._letters=[]
     var expiry = "2026-12-22T11:03:00"
     var now = "2026-12-22T11:01:00"
     var feed = {"schema_version":5,"privacy_veil":false,"decision_id":"a","mind_decision_id":"a",

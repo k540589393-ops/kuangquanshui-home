@@ -29,6 +29,7 @@ def check(root):
     home_rooms.export_home(source, data)
     (data / "brain_config.json").write_text('{"enabled":false}')
     (data / "integrations.json").write_text("{}")
+    (data/"needs_policy.json").write_text('{"enabled":true,"mode":"living"}')
     ui = """
     var panel = main.lounge_panel
     var ledger = main.lounge.ledger
@@ -59,7 +60,11 @@ def check(root):
 
     def http(method, path, body=None):
         assert room.BRIDGE_URL.startswith("http://127.0.0.1:") and not room.BRIDGE_URL.endswith(":17890")
-        return room._http_get(path) if method == "GET" else room._http_post(path, body)
+        result = room._http_get(path) if method == "GET" else room._http_post(path, body)
+        if path == "/state":
+            assert result["home_live"] is False and data != room.DATA_DIR
+            return dict(result, home_live=True)
+        return result
 
     def current():
         live = http("GET", "/state")
@@ -108,6 +113,12 @@ def check(root):
         assert current()["resident_seated"]
         choose(action="keep_current",lounge={"action":"express","feeling":"好奇"})
         assert not http("GET", "/state").get("last_greeting")
+        use("lounge_sofa","water_sip")
+        assert current()["resident_seated"]
+        choose(action="keep_current")
+        account=json.loads((data/".needs/living.json").read_text())
+        assert account["recent"]["water_sip"]["gain"] == 0
+        assert account["details"]["satiety"]["water"] > 99
         use("lounge_sofa","tea_sip")
         use("sunny_cat","cat_play")
         use("sunny_cat","cat_feed")

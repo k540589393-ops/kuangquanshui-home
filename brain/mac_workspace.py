@@ -414,6 +414,8 @@ def workspace_run(
     generator_output: bool = False,
     kitchen_stock: dict | None = None,
     shared_items: list | None = None,
+    surfaces: dict | None = None,
+    observations: list | None = None,
     tool_request: str = "",
 ) -> dict:
     import fcntl
@@ -423,11 +425,11 @@ def workspace_run(
     with (folder / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_SH)
         return _workspace_run_locked(base, argv, timeout, provenance, decision_id, project_id,
-                                     observe_module, generator_output, kitchen_stock, shared_items, tool_request)
+                                     observe_module, generator_output, kitchen_stock, shared_items, tool_request, surfaces, observations)
 
 
 def _workspace_run_locked(base, argv, timeout, provenance, decision_id, project_id, observe_module, generator_output,
-                          kitchen_stock=None, shared_items=None, tool_request=""):
+                          kitchen_stock=None, shared_items=None, tool_request="", surfaces=None, observations=None):
     if not isinstance(argv, list) or not argv:
         return {"ok": False, "error": "argv must be a non-empty list"}
     prog = str(argv[0]).strip()
@@ -483,6 +485,10 @@ def _workspace_run_locked(base, argv, timeout, provenance, decision_id, project_
         clean_env["KQS_TOOL_REQUEST"] = tool_request
     if shared_items is not None:
         clean_env["KQS_SHARED_ITEMS"] = json.dumps(shared_items, ensure_ascii=False)
+    if surfaces is not None:
+        clean_env["KQS_SURFACES"] = json.dumps(surfaces, ensure_ascii=False)
+    if observations is not None:
+        clean_env["KQS_OBSERVATIONS"] = json.dumps(observations, ensure_ascii=False)
     if kitchen_stock is not None:
         clean_env["KQS_KITCHEN_STOCK"] = json.dumps(kitchen_stock, ensure_ascii=False)
 

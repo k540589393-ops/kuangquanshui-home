@@ -50,6 +50,8 @@ def no_op(ctx: ActionContext, plan: dict) -> ActionResult:
         "execution_status": "no_op_respected" if hold_ok else "hold_failed",
         "interrupted_current": False,
         "room_hold": hold_res,
+        **({"rest_place": "here" if plan.get("in_place") is True else "here_unspecified"}
+           if ctx.action == "rest" else {}),
     }
     return ActionResult(outcome)
 
@@ -59,6 +61,10 @@ def rest(ctx: ActionContext, plan: dict) -> ActionResult:
         return ActionResult({"action": ctx.action, "ok": False, "execution_status": "autonomy_paused"})
     if plan.get("in_place") is True:
         return no_op(ctx, plan)
+    if plan.get("item_id") and not plan.get("room_id") and (ctx.base_dir / "world_index.json").exists():
+        if not any(it.get("id") == plan["item_id"] and it.get("type") == "bed"
+                   for it in ctx.layout.get("items", [])):
+            return ActionResult(dict(action="rest", ok=False, execution_status="bed_room_required"))
     if (ctx.base_dir / "world_index.json").exists() and not str(plan.get("room_id") or "").strip():
         if not rooms.fixture_id(ctx.layout, "bed"):
             # Rest in place. The existence of a bedroom is not consent to move.
@@ -102,6 +108,15 @@ def _use_item(ctx: ActionContext, plan: dict, item_id: str) -> ActionResult:
     if rid not in index["rooms"]:
         return reject("unknown_room")
     remote = rid != start
+    if ctx.action == "daily_activity" and "facility" in plan and ctx.facility_view is not None:
+        from . import facilities
+        if "item_id" in plan and not isinstance(plan["item_id"], str):
+            return reject("facility_item_required")
+        item_id, spec, reason = facilities.bind(ctx.facility_view, rid, item_id, plan["facility"])
+        outcome["item_id"] = item_id
+        if reason:
+            return reject(reason)
+        plan = dict(plan, facility=spec)
     layout = ctx.layout
     try:
         if remote:
@@ -111,7 +126,7 @@ def _use_item(ctx: ActionContext, plan: dict, item_id: str) -> ActionResult:
             layouts = {r: rooms.read_layout(ctx.base_dir, r, m) for r, m in index["rooms"].items()}
             layout = layouts[rid]
         if ctx.action == "rest" and indexed:
-            item_id = rooms.fixture_id(layout, "bed")
+            item_id = str(plan.get("item_id") or "").strip() or rooms.fixture_id(layout, "bed")
             outcome["item_id"] = item_id
         matches = [it for it in layout["items"] if it.get("id") == item_id]
         if ctx.action == "rest" and not indexed and not matches:
@@ -142,15 +157,24 @@ def _use_item(ctx: ActionContext, plan: dict, item_id: str) -> ActionResult:
             return reject("foyer_unavailable")
         if mode in kitchen.LOUNGE and (not require_readback or ctx.action != "daily_activity" or kind != kitchen.LOUNGE[mode]):
             return reject("invalid_lounge_request")
-        if "facility" in plan and (not require_readback or ctx.action!="daily_activity"
-                or plan.get("interaction_mode") or "cooking" in plan):
-            return reject("invalid_facility_request")
+        if "facility" in plan:
+            from . import facilities
+            # Some plans echo the advertised inspection pose alongside an
+            # explicit control. A pose alone must never imply a control.
+            spec = plan["facility"]
+            op = spec.get("op") if isinstance(spec, dict) else None
+            same_pose = (isinstance(op,str) and (
+                (kind == "custom" and op in facilities.CONTROL_OPS)
+                or (kind == "linen_rack" and op in facilities.LINEN_OPS))
+                and plan.get("interaction_mode") == facilities.POSES[op])
+            if (not require_readback or ctx.action != "daily_activity" or "cooking" in plan
+                    or (plan.get("interaction_mode") and not same_pose)):
+                return reject("invalid_facility_request")
         if require_readback:
             state = _ready(ctx, start, ctx.observed_grid, ctx.layout, index["world_version"])
             if not state:
                 return reject("room_changed_or_busy")
             if "facility" in plan:
-                from . import facilities
                 extra=facilities.request(ctx,state,rid,item_id,plan["facility"],item.get("install_id",""))
                 if not extra:
                     return reject("facility_unavailable_or_changed")
@@ -167,7 +191,7 @@ def _use_item(ctx: ActionContext, plan: dict, item_id: str) -> ActionResult:
                     return reject(error)
             if kitchen_item and kind == "stove" and ctx.kitchen_pid and "cooking" not in plan:
                 return reject("recipe_required")
-            if kitchen_item and ("cooking" in plan or (state.get("kitchen_available") and kind == "dining_table")):
+            if kitchen_item and "facility" not in plan and ("cooking" in plan or (state.get("kitchen_available") and kind == "dining_table")):
                 mode = kitchen.KINDS[kind]
                 op = plan.get("cooking", {}).get("op")
                 if kind == "dining_table" and op in ("sit", "arrange", "park_bowl", "lift_bowl", "carry_plate", "halve_loaf"):
@@ -209,7 +233,7 @@ def _use_item(ctx: ActionContext, plan: dict, item_id: str) -> ActionResult:
             receipt.get("active_room_id") != rid or receipt.get("item_id") != item_id
             or receipt.get("decision_id") != ctx.decision_id):
         return reject("invalid_room_receipt")
-    if remote and ok and ctx.action == "rest":
+    if remote and ok and item.get("type") == "bed" and mode == "sleep":
         outcome["arrival_layout_version"] = layout.get("layout_version", 1)
     return ActionResult({**outcome, "ok": ok, "execution_status": "accepted" if ok else "failed",
                          "room_receipt": receipt}, target_item=item_id if ok else "")

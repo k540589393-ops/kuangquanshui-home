@@ -46,6 +46,7 @@ static func append(state: Dictionary, root: String, event: Dictionary, amount: i
 		if not event.has(key):
 			return
 		fact[key] = event[key]
+	if event.has("meal_groups"): fact.meal_groups = event.meal_groups
 	if local:fact.mode="living" if file=="living.json" else "optional"
 	var row := JSON.stringify(fact)
 	var key:="tap_meals" if local else "meal_outbox"

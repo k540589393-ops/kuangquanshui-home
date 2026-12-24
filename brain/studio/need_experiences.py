@@ -21,6 +21,10 @@ _EFFECTS = {
     "making": {"fun": 12},
     "meeting": {"company": 8},
     "bird": {"fun": 8},
+    "scenery": {"fun": 4},
+    "gardening": {"fun": 6},
+    "coding": {"fun": 10},
+    "woodwork": {"fun": 12},
 }
 
 
@@ -138,6 +142,8 @@ def _activity(row, event, end, living=False):
             and _stamp(row["timestamp"]) <= _stamp(event.get("started")) <= _stamp(event.get("ended")) <= end):
         return None
     pair = event.get("item"), event.get("actual")
+    if living and pair in (("window","window_gaze"), ("giant_fish_tank","window_gaze")):
+        return "scenery"
     if living and event.get("contact") is True:
         if pair == ("sunny_cat","cat_play"):
             return "play"
@@ -147,6 +153,8 @@ def _activity(row, event, end, living=False):
                 return "making"
             if op in ("greet_guest", "offer_water", "gift_accept"):
                 return "meeting"
+            if op in ("plant_seed","water_plant","plant_photo"):
+                return "gardening"
             if op == "watch_bird":
                 return "bird"
     if pair in (("bookshelf", "read"), ("diary", "diary_read")):
@@ -207,6 +215,11 @@ def recent(base: Path, since_iso: str | dict, now_iso: str, *, isolated: bool = 
             when = _stamp(row["timestamp"])
             if when >= starts["fun"] and _painting(row):
                 offer("painting", did, when)
+            elif living and when >= starts["fun"] and row.get("action") in ("code_workspace","workshop"):
+                from . import preferences
+                domain = preferences._proof(row, isolated)
+                if domain in ("coding", "woodwork"):
+                    offer(domain, did, when)
 
     events = []
     for day in {start.date(), end.date()}:

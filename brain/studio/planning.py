@@ -104,8 +104,7 @@ SYSTEM_PROMPT = (
     '  {"action":"daily_activity","item_id":"bookshelf","interaction_mode":"","thought":"简短自言自语"}\n'
     "- respond_owner：看到主人点击/走近或想主动展示作品时，由你自己决定是否回应与动作幅度（mode: glance|nod|tilt|wave|showcase|none；say 可留空保持沉默；不会打断当前任务或唤醒睡眠）：\n"
     '  {"action":"respond_owner","mode":"glance|nod|tilt|wave|showcase|none","say":"","thought":"..."}\n'
-    "- rest：在本屋休息，有床时可到床边。也可用 room_id 指定有床的房间（可选附带 sleep_until:\"07:30\" 或 sleep_minutes:120 告诉系统你打算睡到几点，不填则按常规节奏；若主人发消息、小猫/物件状态变化或项目到期会提前唤醒你，醒来仍由你决定继续睡还是起身）：\n"
-    '  {"action":"rest","sleep_until":"可选HH:MM","sleep_minutes":null,"wake_note":"可选","thought":"简短自言自语"}\n'
+    "- rest：自由选择休息地点。rest_options.here 是原地安静休息（仍留在当前房间）；想上床则选 rest_options.beds 里一条完整的房间和床编号，按实际位置走到床边。时间不指定地点。两者都可选加 sleep_until（如 07:30）或 sleep_minutes 指定休息时长，保留原有提前醒来条件。无需休息也可选别的行动。\n"
     "- do_nothing / keep_current：不发起新动作、不打断当前状态（thought 可留空，也可选附带 sleep_until 或 sleep_minutes）：\n"
     '  {"action":"do_nothing","thought":""}\n'
 )
@@ -821,7 +820,8 @@ def _sanitize_scoped_by_kind(raw_by_kind) -> dict:
         for row in raw_items[:_MAX_SCOPED_BATCHES_SCAN]:
             if not isinstance(row, dict):
                 continue
-            if row.get("visibility") == "private" or row.get("is_test") or row.get("test"):
+            if (row.get("visibility") == "private" or any(row.get(k) for k in
+                    ("is_test", "test", "deleted", "retracted", "private_period", "isolated"))):
                 continue
             src = str(row.get("source", "")).strip().lower()
             if src in ("test", "isolated_test"):
@@ -840,7 +840,8 @@ def _sanitize_scoped_by_kind(raw_by_kind) -> dict:
                 for f in row["facts"][:_MAX_FACTS_SCAN_PER_BATCH]:
                     if not isinstance(f, dict):
                         continue
-                    if f.get("visibility") == "private" or f.get("is_test") or f.get("test"):
+                    if (f.get("visibility") in ("private", "local") or f.get("record_eligible") is False
+                            or any(f.get(k) for k in ("is_test", "test", "deleted", "retracted", "private_period", "isolated"))):
                         continue
                     f_src = str(f.get("source", "")).strip().lower()
                     if f_src in ("test", "isolated_test"):
@@ -1020,7 +1021,19 @@ def _build_relevant_memories(
 
     entries = [by_key[k] for k in ordered_keys]
     ranked = sorted(enumerate(entries), key=_relevance_key, reverse=True)
-    selected = [pair[1] for pair in ranked[:_MAX_RELEVANT_MEMORIES]]
+    # Keep the strongest example of each distinct outcome first. Repeated visits
+    # can still fill unused slots, but cannot crowd out a different experience.
+    unique, repeats, signatures = [], [], set()
+    for _, rec in ranked:
+        signature = tuple(rec.get(k) for k in ("object_id", "item", "actual", "requested",
+                                              "status", "outcome", "contact", "effect", "interrupt_reason"))
+        linked = rec.get("event_id") in focus_eids or rec.get("home_id") in focus_eids
+        if rec.get("event_id") and not linked and signature in signatures:
+            repeats.append(rec)
+        else:
+            unique.append(rec)
+            signatures.add(signature)
+    selected = (unique + repeats)[:_MAX_RELEVANT_MEMORIES]
 
     included_event_ids: list[str] = []
     for rec in selected:
@@ -1055,12 +1068,39 @@ def _build_relevant_memories(
     return selected, included_event_ids, indexed_only_event_ids, compact_scoped
 
 
+def _recall_candidates(bucket, targets):
+    """Look beyond the ordinary ranking window without sending extra batches to the model."""
+    rows = bucket.get("items", [])
+    if not isinstance(rows, list) or bucket.get("status") != "retrieved":
+        return
+    for row in rows[:128]:
+        if (not isinstance(row, dict) or not isinstance(row.get("facts"), list)
+                or row.get("visibility") == "private" or row.get("isolated") or row.get("deleted") or row.get("retracted")
+                or row.get("private_period") or home_life._is_excluded_source(row)):
+            continue
+        for raw in row["facts"][:_MAX_FACTS_SCAN_PER_BATCH]:
+            if (not isinstance(raw, dict) or raw.get("visibility") in ("local", "private")
+                    or any(raw.get(k) for k in ("isolated", "private_period", "deleted", "retracted"))
+                    or home_life._is_excluded_source(raw)
+                    or str(raw.get("object_id") or raw.get("item")) not in targets):
+                continue
+            fact = _sanitize_room_fact_record(raw)
+            if not fact or not fact.get("event_id"):
+                continue
+            fact.update(day=str(row.get("day", ""))[:10], sources=["nas_home_experience"],
+                        result_recorded=any(k in fact for k in _GROUNDED_RESULT_KEYS))
+            if row.get("home_id"):
+                fact["home_id"] = mac_workspace.redact_workspace_text(str(row["home_id"]))[:80]
+            yield fact
+
+
 def _build_recent_room_facts(
     base_dir: Path,
     room_state: dict,
     now_iso: str,
     long_projects: list | None = None,
     wishes_list: list | None = None,
+    recall_context: dict | None = None,
 ) -> dict:
     """Expose verifiable short-term room execution facts, active/last decision states,
     local grounded experiences, observable stateful environment objects, open questions,
@@ -1106,6 +1146,12 @@ def _build_recent_room_facts(
         )
         for k in _ALLOWED_SCOPED_KINDS
     }
+    if recall_context is not None and mem0_status == "online" and raw_status in ("online", "unknown"):
+        kinds = scoped.get("by_kind")
+        bucket = kinds.get("home_experience") if isinstance(kinds, dict) else None
+        if isinstance(bucket, dict):
+            # Search the same sanitized scope lazily, without putting the archive in the prompt.
+            recall_context["search"] = lambda targets: _recall_candidates(bucket, targets)
     # A finished event is still evidence, but the old item's name should not
     # keep boosting matching memories on every future heartbeat.
     finished = room_state.get("activity_in_progress") is False and bool(last_fact.get("ended"))
@@ -1163,7 +1209,7 @@ def _build_recent_room_facts(
 
 def build_payload(*, base_dir: Path, ws_root: Path, now_iso: str, room_state: dict,
                   layout: dict, active_project: dict, current_canvas: dict,
-                  initiative_history: list | None = None) -> dict:
+                  initiative_history: list | None = None, recall_context: dict | None = None) -> dict:
     try:
         shelved = [{k: p.get(k) for k in ("id", "name", "stage", "room_id", "updated_at")}
                    for p in shelved_projects(base_dir).values() if isinstance(p, dict)
@@ -1318,6 +1364,7 @@ def build_payload(*, base_dir: Path, ws_root: Path, now_iso: str, room_state: di
         "now": now_iso,
         "available_capabilities": available_capabilities,
         "world_overview": world_overview,
+        "rest_options": rooms.rest_options(world_overview),
         "room_theme": layout.get("theme", "cozy_wood"),
         "layout_version": int(layout.get("layout_version", 1)),
         "existing_items": items_brief,
@@ -1328,7 +1375,8 @@ def build_payload(*, base_dir: Path, ws_root: Path, now_iso: str, room_state: di
         "activity_in_progress": room_state.get("activity_in_progress"),
         "current_activity": room_state.get("current_activity", ""),
         "recent_room_facts": _build_recent_room_facts(
-            base_dir, room_state, now_iso, long_projects=long_projects, wishes_list=wishes_list or []
+            base_dir, room_state, now_iso, long_projects=long_projects, wishes_list=wishes_list or [],
+            recall_context=recall_context
         ),
         "observer_view": room_state.get("observer_view", {}),
         "pending_owner_interaction": room_state.get("pending_owner_interaction", {}),

@@ -135,7 +135,9 @@ def _parse_sanitized_facts(raw_facts) -> tuple[list[dict], int]:
     total = len(valid_items)
     out = []
     for item in valid_items[:_MAX_FACTS_PER_BATCH]:
-        if item.get("visibility") == "private" or item.get("is_test") or item.get("test"):
+        if (item.get("visibility") in ("private", "local") or item.get("record_eligible") is False
+                or item.get("item_type") in ("shower", "toilet")
+                or any(item.get(k) for k in ("is_test", "test", "deleted", "retracted", "private_period", "isolated"))):
             continue
         src = str(item.get("source", "")).strip().lower()
         if src in ("test", "isolated_test"):
@@ -149,7 +151,6 @@ def _parse_sanitized_facts(raw_facts) -> tuple[list[dict], int]:
 def fetch_scoped(config, kinds=ALLOWED_MEMORY_KINDS):
     """Retrieve allowed memory scopes separately, keeping unretrieved/offline distinct from didn't-happen."""
     today = dt.date.today()
-    days = [(today - dt.timedelta(days=i)).isoformat() for i in range(8)]
     if not config.get("enabled"):
         return {
             "status": "disabled",
@@ -182,6 +183,9 @@ def fetch_scoped(config, kinds=ALLOWED_MEMORY_KINDS):
         if kind not in ALLOWED_MEMORY_KINDS:
             by_kind[kind] = {"status": "forbidden_kind", "items": []}
             continue
+        # Widen only the historical experience scope. Same call count and result cap.
+        horizon = 30 if kind == "home_experience" else 8
+        days = [(today - dt.timedelta(days=i)).isoformat() for i in range(horizon)]
         try:
             data = request(
                 "/search",
@@ -261,7 +265,7 @@ def summarize(rows, days, allowed_kinds=ALLOWED_MEMORY_KINDS):
             or not r["memory"].strip()
             or m.get("source") in ("test", "isolated_test")
             or vis_blocked
-            or any(m.get(k) for k in ("test", "is_test", "deleted", "retracted"))
+            or any(m.get(k) for k in ("test", "is_test", "deleted", "retracted", "private_period", "isolated"))
         ):
             continue
         stamp = (r.get("updated_at") or r.get("created_at") or "", str(r.get("id", "")))

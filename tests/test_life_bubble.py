@@ -96,6 +96,17 @@ func run():
 	a._active_reached_target=true
 	check()
 	assert(b._title=="翻炒中")
+	c.set_interaction_context(m.room_builder,"lounge_sofa","water_sip")
+	c.set_activity_pose("water_sip","SECRET")
+	for moment in [[.5,"双手捧杯"],[3.5,"捧杯喝水"],[6.1,"放下杯子"]]:
+		c._counter_started=c._anim_time-moment[0]
+		assert(Content.activity(c,a,"lounge_sofa")==["tea",moment[1]])
+		c._update_face_expression()
+		if moment[0]==3.5:
+			assert(c._face_mat.get_shader_parameter("blink_amount")>.8)
+	a._active_event_id=""
+	assert(Content.activity(c,a,"lounge_sofa").is_empty())
+	a._active_event_id="synthetic"
 	c.set_interaction_context(m.room_builder,"photo_wall","paint_inspect",{"facility":{"op":"hang_art"}})
 	c.set_activity_pose("paint_inspect","SECRET")
 	assert(Content.activity(c,a,"photo_wall")==["paint","挂上画框"])
@@ -330,6 +341,18 @@ func run():
 	hit(side.get_global_transform()*Vector2(60,109))
 	assert(m.hud.need_panel.pinned)
 	hit(side.get_global_transform()*Vector2(60,109))
+	assert(not m.hud.need_panel.visible)
+	hit(side.get_global_transform()*Vector2(109,109))
+	var details=m.hud.need_panel
+	assert(details.visible and not details.pinned)
+	hit(details.get_global_rect().get_center())
+	assert(details.visible and c.global_position==pos and not c._is_walking)
+	hit(details.get_global_rect().position+Vector2(details.size.x-20,24))
+	assert(not details.visible)
+	m._sync_desktop_toolbar()
+	hit(side.get_global_transform()*Vector2(249,side.size.y-25))
+	m._sync_desktop_toolbar()
+	assert(side._tools)
 	hit(side.get_global_transform()*Vector2(210,109))
 	assert(not m.life_bubble.enabled)
 	hit(side.get_global_transform()*Vector2(210,109))
@@ -493,7 +516,7 @@ func run():
                 (data / "needs_policy.json").write_text('{"enabled":true,"allowed":["energy"]}')
                 (data / ".needs").mkdir(exist_ok=True)
                 (data / ".needs/state.json").write_text(json.dumps({
-                    "version": 1, "isolated": False, "enabled": [], "values": {},
+                    "version": 1, "isolated": False, "enabled": ["energy"], "values": {"energy":61},
                     "policy": {"revision": 1, "allowed": ["energy"]},
                 }))
             (root / "probe.gd").write_text(probe)

@@ -5,6 +5,7 @@ import datetime as dt
 import re
 
 import home_life
+import world_graph
 from . import need_body, workshop
 
 PROMPT = """
@@ -64,7 +65,7 @@ def home(payload, live, history, isolated):
     functions = {}
     for fixture in payload.get("facilities", {}).get("fixtures", []):
         if (not isinstance(fixture, dict) or not ident(fixture.get("uid"))
-                or fixture.get("role") not in ("cabinet","display","seat","lamp")):
+                or fixture.get("role") not in ("cabinet","display","seat","lamp","table")):
             continue
         pair = (fixture.get("room_id"), fixture.get("item_id"))
         # Never choose between conflicting descriptors for a single placement.
@@ -140,3 +141,39 @@ def enrich(ticket, payload, live, history, isolated):
         # A broken observation must not veto the underlying decision.
         return False
     return True
+
+
+
+SURFACE_PROMPT = """
+surface_view 只是此刻能走到的台面和空位，steps 从当前格算到操作位，nearby_free 是两步内的空位数。没有空位并不代表需要改变。可按自己意愿使用、移动或设计家具，也可保持现状。code_workspace 显式附 read_surfaces=true 才可从 KQS_SURFACES 读当次快照，不能通过它改房间。
+"""
+
+
+def surface_view(layout, live, objects):
+    """Read-only affordances, no suggestion queue or synthetic needs."""
+    rid = live.get("active_room_id")
+    here = live.get("character_grid")
+    if (not ident(rid) or rid == "bathroom" or layout.get("room_id") != rid
+            or home_life.private_activity(live) or not world_graph._pair(here)
+            or live.get("walking") or live.get("autonomy_paused")
+            or (live.get("silent_mode") or {}).get("active")):
+        return None
+    free = (objects.get("keepsakes") or {}).get("free")
+    if not isinstance(free, dict) or tuple(here) not in world_graph._walkable_set(layout):
+        return None
+    cells = {it["id"]: it.get("interact_cell") for it in layout["items"] if ident(it.get("id"))}
+    surfaces = []
+    for f in objects.get("fixtures", []):
+        uid, key = f.get("uid"), f.get("item_id")
+        if f.get("room_id") != rid or not ident(uid) or uid not in free or not ident(key):
+            continue
+        cell = cells.get(key)
+        if not world_graph._pair(cell) or not isinstance(free[uid], list):
+            continue
+        route = world_graph._single_room_bfs(layout, tuple(here), tuple(cell))
+        if route:
+            slots = [n for n in (1, 2) if n in free[uid]]
+            surfaces.append(dict(uid=uid, item_id=key, steps=len(route)-1, free=slots))
+    surfaces.sort(key=lambda r: (r["steps"], r["uid"]))
+    return dict(room_id=rid, nearby_free=sum(len(s["free"]) for s in surfaces if s["steps"]<=2),
+                surfaces=surfaces[:24], partial=len(surfaces)>24)

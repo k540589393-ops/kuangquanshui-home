@@ -2,6 +2,7 @@
 from collections import Counter
 
 FUNCTIONS = {
+    "table": {"place_keepsake", "use_keepsake", "pack_keepsake", "tidy_keepsake"},
     "cabinet": {"put", "take", "shelve_bowl", "fetch_bowl", "open_drawer", "close_drawer",
                 "open_door", "close_door"},
     "seat": {"sit", "seat_read"},

@@ -157,7 +157,7 @@ def check(root):
         assert seated["dining"]["shared"] and not seated["dining"]["meal"]
         assert seated["plates"] == view["plates"] and not seated["feedback_candidates"]
         dish = view["plates"][0]["id"]
-        record = use("dining_table", "eat", id=dish, halves=1)
+        record = use("dining_table", "eat", plate_id=dish, halves=1)
         path=data/".needs/living.json"
         before=json.loads(path.read_text())
         assert record["decision_id"] in before["pending"] and before["values"]["satiety"]<=85
@@ -165,6 +165,7 @@ def check(root):
         after=json.loads(path.read_text())
         assert 99 < after["values"]["satiety"] <= 100 and record["decision_id"] not in after["pending"]
         assert "life_needs" not in http("GET", "/state")
+        assert after["recent"]["eat"]["portion"] == 20 and 14 < after["recent"]["eat"]["gain"] < 16
         print("LIVING_MEAL_OK")
         account = needs._blank(True)
         account.update(enabled=["satiety"], values={"satiety": 30})

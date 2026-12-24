@@ -3,7 +3,7 @@ extends RefCounted
 ## Local receipt projection. Never display free text from any log.
 const EVENTS := {
 	"watch_cat":"看小橘猫","pet_cat":"摸了摸小橘猫","cat_play":"陪小橘猫玩",
-	"lounge_sit":"坐在沙发上","tea_sip":"喝了茶","window_gaze":"看窗外",
+	"lounge_sit":"坐在沙发上","tea_sip":"喝了茶","water_sip":"喝了水","window_gaze":"看窗外",
 	"read":"读书","sleep":"睡觉","diary_read":"翻看日记","diary_write":"写日记",
 	"computer_type":"在电脑前打字","computer_observe":"查看电脑",
 	"paint_inspect":"看画架","cook":"做饭","wash_food":"洗菜","eat":"吃饭",

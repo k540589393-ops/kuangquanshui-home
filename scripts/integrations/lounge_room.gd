@@ -4,6 +4,7 @@ extends Node
 # movement API. A resident action has to come through an actual furniture visit.
 const MODES := {
 	"lounge_sit":{"kind":"lounge_sofa","op":"sit","label":"在沙发上小坐","duration":12.0},
+	"water_sip":{"kind":"lounge_sofa","op":"sit","label":"捧杯喝水","duration":8.0},
 	"tea_sip":{"kind":"lounge_sofa","op":"sip","label":"捧杯喝茶","duration":8.0},
 	"cat_play":{"kind":"sunny_cat","op":"play","label":"挥动逗猫棒","duration":12.0},
 	"cat_feed":{"kind":"sunny_cat","op":"feed","label":"往碗里放猫零食","duration":5.0},
@@ -77,7 +78,7 @@ func refresh() -> void:
 	if view.invite.get("status") not in ["pending","accepted"] or _until <= Time.get_unix_time_from_system():
 		_until = 0
 	_seated = view.resident_seated
-	_holding_cup = _home.character._current_pose == "tea_sip"
+	_holding_cup = _home.character._current_pose in ["tea_sip","water_sip"]
 	props.sync(_home.room_builder,_home._house.neighbors,view,_holding_cup)
 	_home.life_bubble.sync_lounge(view)
 	if _home.lounge_panel.visible:
@@ -89,9 +90,9 @@ func tick(delta: float) -> void:
 		return
 	cat.tick(delta)
 	if _seated and (_home.character._is_walking or _home.room_builder.get_item_config("lounge_sofa").get("type") != "lounge_sofa"
-			or _home.character._current_pose not in ["tea_sip","lounge_sit"]):
+			or _home.character._current_pose not in ["tea_sip","water_sip","lounge_sit"]):
 		ledger.depart("resident")
-	if (_holding_cup != (_home.character._current_pose == "tea_sip")
+	if (_holding_cup != (_home.character._current_pose in ["tea_sip","water_sip"])
 			or _home.lounge_panel.visible and _mode != cat.view(false).mode
 			or _until > 0 and Time.get_unix_time_from_system() >= _until):
 		refresh()

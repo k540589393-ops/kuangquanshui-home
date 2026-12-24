@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from home_storage import atomic_write_json
 from . import need_body as body
 from . import living_needs as living
+from . import need_details, need_interests
 from .state import read_jsonl
 
 KEYS = ("satiety", "energy", "cleanliness", "fun", "company")
@@ -32,8 +33,9 @@ afterglow（短暂余韵）、preference（长期偏好）。只写适合记下�
 """
 
 
-LIVING_PROMPT = living.GUIDE + """
+LIVING_PROMPT = living.GUIDE + need_interests.GUIDE + """
 饱腹、精力、清洁按实际清醒时间消耗，休息时恢复精力。changes 仅记录跨档，levels 是持续状态。0 不限制行动。
+details 是可忽略的模拟细节。water 是水分，strain 和 sleepiness 越高越累。rest_minutes 和 bed_minutes 分别记录最近一段休息及其中的床上接触。food_groups 仅反映近期食物类别，口味用自己的评价。hands 和 clothes 分开。environment 是所处房间上次采样的模拟体感，受时段、灯具、天气、桌面空位、薄毯等影响，不代表个人感受。delta 为本轮净变化，recent 为已确认动作。
 可在原有决定旁附 needs。participate 为希望保留的完整列表，限 available。rates 可以按身体项目调节每清醒小时消耗（0 到 20）。
 fun 乐趣和 company 陪伴可分别自评 0 到 100。也可用 needs.feedback 给本轮某个 token 带 enjoyed、felt_connected 布尔值。
 false 只撤销对应的估计增量，true 用明确反馈代替估计。你可以不回应。不要在公开内容引用数值、私密反馈或记录。
@@ -134,11 +136,18 @@ def _select(st, selection, when):
     for k in set(st["enabled"]) - set(enabled):
         st["seen"].pop(k, None)
         st["since"].pop(k, None)
+        if k == "cleanliness":
+            st.pop("environment", None)
+        st.get("details", {}).pop(k, None)
+        st.get("readings", {}).pop(k, None)
+        st.get("experience", {}).pop(k, None)
+        if "recent" in st:
+            st["recent"] = {op:v for op,v in st["recent"].items() if v["channel"] != k}
         if k == "fun" and st["notes"].get("afterglow", {}).get("source") == "painting":
             st["notes"].pop("afterglow")
     st["enabled"] = enabled
     st["pending"] = {d: v for d, v in st["pending"].items()
-                     if body.FIXTURES[v["item"]][1] in enabled}
+                     if (v.get("channel") or body.FIXTURES[v["item"]][1]) in enabled}
     if not enabled:
         st["notes"].clear()
 
@@ -237,6 +246,10 @@ def _optional(fn):
     return guard
 
 
+attach_environment = _optional(need_details.attach)
+offer_interests = _optional(need_interests.offer)
+
+
 def _valid_root(base, trigger, root, isolated):
     if trigger == "scheduled_heartbeat":
         return True
@@ -259,6 +272,8 @@ def observe(base, live, now_iso, mode, *, isolated=False):
         body.settle(st, base, now)
         last = st.get("clock") or {}
         body.advance(st, live, now, last.get("usable", []), mode)
+        if need_details.enabled(st):
+            need_details.present(st, now, live)
         _expire(st, live)
         st["generation"] += 1
 
@@ -281,6 +296,7 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
             st["since"] = {k: now_iso for k in st["enabled"]}
         now = dt.datetime.fromisoformat(now_iso)
         usable = body.available(payload.get("world_overview") or {})
+        previous = st["values"].copy()
         body.settle(st, base, now)
         before = st["active_s"]
         body.advance(st, live, now, usable, "active")
@@ -298,6 +314,12 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
             view["tracking"] = list(st["enabled"])
             experiences = living.sample(base, st, now, experiences, st["active_s"] - before)[-5:]
             view.update(living.view(st))
+            view["details"] = need_details.present(st, now, live)
+            view["experience"] = need_interests.describe(st, now)
+            view["delta"] = {k:round(st["values"][k]-previous[k], 2) for k in st["enabled"]}
+            view["recent"] = {op:v for op,v in st.get("recent", {}).items()
+                              if v["channel"] in st["enabled"] and
+                              dt.timedelta(0) <= now-dt.datetime.fromisoformat(v["at"]) < dt.timedelta(days=1)}
         if st["enabled"]:
             view.update(changes=changes, experiences=experiences,
                         rates={k: st["rates"][k] for k in st["enabled"] if k in body.RATES},
@@ -306,7 +328,8 @@ def prepare(base, live, payload, now_iso, trigger, root="", *, isolated=False):
         if st["policy"]["mode"] == "living":
             view.pop("ratings", None)
         return dict(generation=st["generation"], policy=st["policy"], view=view, bands=bands,
-                    experiences=experiences, when=now_iso, isolated=isolated)
+                    experiences=experiences, when=now_iso, isolated=isolated,
+                    pursuit=st.get("details", {}).get("fun", {}).get("pursuit"))
 
 
 @_optional
@@ -346,4 +369,7 @@ def finish(base, live, ticket, choice, record):
             _update(st, live, ticket["when"], choice)
             if st["enabled"]:
                 _evaluate(st, choice, ticket.get("experiences", []), ticket["when"])
+        if need_details.enabled(st) and "cleanliness" in st["enabled"]:
+            st["environment"] = ticket.get("environment", {})
+        need_interests.update(st, choice if isinstance(choice,dict) else {}, ticket)
         body.remember_use(st, record)

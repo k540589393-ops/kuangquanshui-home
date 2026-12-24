@@ -7,7 +7,9 @@ const TEAL := Color("#117268")
 const WIDTH := 300.0
 const ROW := 41.0
 var _art_request := ""
-var _sharing := false
+var _letters: Array = []
+const SHORT := {"她的请求":"参考","她的分享":"看画","同桌":"同桌","客厅":"客厅","礼物":"礼物"}
+const LONG := {"她的分享":"她的分享   ·   看作品","同桌":"她的邀请   ·   一起吃饭","客厅":"她的邀请   ·   猫咪客厅","礼物":"共享柜   ·   有份礼物"}
 const TOOLS := ["外观","光照","需求","气泡","全屋","跟随","通用 OpenAI 接口","安静共处"]
 var live_view
 var history := preload("history_reader.gd").new()
@@ -56,6 +58,23 @@ func mask_preview(image: Image) -> void:
 		image.fill_rect(bounds.intersection(Rect2i(Vector2i.ZERO,image.get_size())),Color("#ebf4ef"))
 
 
+func _letter_rect(i:int) -> Rect2:
+	var step := 280.0/_letters.size()
+	return Rect2(12+i*step,52.0 if _folded else size.y-50-ROW,step-4,35)
+
+
+# Only routing keys survive. No notes, unwrapped contents or private drafts.
+func _waiting(kitchen:Dictionary,lounge:Dictionary,now:float) -> Array:
+	var result:=[]
+	for pair in [["同桌",kitchen.get("dining",{})],["客厅",lounge]]:
+		var inv:Dictionary=pair[1].get("invite",{})
+		if inv.get("author")=="resident" and inv.get("status")=="pending" and inv.get("until",0)>now:
+			result.append(pair[0])
+	if kitchen.get("market",{}).get("outgoing",{}).get("state")=="delivered":
+		result.append("礼物")
+	return result
+
+
 func sync(allowed: bool, home) -> void:
 	visible = allowed and not home.hud._inspector_panel.is_visible_in_tree()
 	var cutoff: String = home.audience_panel.resident_cutoff
@@ -80,9 +99,14 @@ func sync(allowed: bool, home) -> void:
 	var pinned: bool = home._wallpaper_active
 	var state: String = home.art_studio.request_view().get("state","")
 	_art_request = {"pending":"她的请求   ·   画室参考图","later":"她的请求   ·   稍后回应"}.get(state,"")
-	_sharing = home.invitation.pending()
-	var extra := 0.0 if _tools or (_art_request.is_empty() and not _sharing) else ROW
-	var flags := [pinned,home.hud.reading_mode,home.hud.need_panel.pinned,home.life_bubble.enabled,_art_request,_sharing]
+	_letters = []
+	if share_now and home.company.mode=="available":
+		if not _art_request.is_empty(): _letters.append("她的请求")
+		if home.invitation.pending(): _letters.append("她的分享")
+		if home.autonomy.kitchen != null and home.lounge != null:
+			_letters.append_array(_waiting(home.autonomy.kitchen.ledger._state,home.lounge.ledger._state,Time.get_unix_time_from_system()))
+	var extra := 0.0 if _tools or _letters.is_empty() else ROW
+	var flags := [pinned,home.hud.reading_mode,home.hud.need_panel.pinned,home.life_bubble.enabled,_art_request,_letters]
 	var top := 104.0
 	if home.activity_view.visible:
 		top = maxf(top,home.activity_view._card_rect.end.y+12)
@@ -211,8 +235,11 @@ func activate(point: Vector2) -> bool:
 	if not is_visible_in_tree() or not get_global_rect().has_point(point):
 		return false
 	var p := get_global_transform().affine_inverse()*point
-	if not _tools and (_sharing or not _art_request.is_empty()) and (p.y>=52 if _folded else (p.y>=size.y-50-ROW and p.y<size.y-50)):
-		selected.emit("她的分享" if _sharing and (_art_request.is_empty() or p.x>=150) else "她的请求")
+	if not _tools and not _letters.is_empty() and (p.y>=52 if _folded else (p.y>=size.y-50-ROW and p.y<size.y-50)):
+		for i in _letters.size():
+			if _letter_rect(i).has_point(p):
+				selected.emit(_letters[i])
+				break
 	elif _folded and not _tools and p.x>=55 and p.x<102:
 		selected.emit("目标")
 	elif _folded and not _tools and p.x < 102:
@@ -246,7 +273,7 @@ func activate(point: Vector2) -> bool:
 	elif _tools:
 		var idx := 2*floori((p.y-51)/ROW)+int(p.x>=150)
 		if idx >= 0 and idx < TOOLS.size():
-			selected.emit(TOOLS[idx])
+			selected.emit("固定需求" if idx==2 and p.x<80 else TOOLS[idx])
 	queue_redraw()
 	return true
 
@@ -274,13 +301,10 @@ func _draw() -> void:
 	if _flags.is_empty():
 		return
 	draw_style_box(_card,Rect2(Vector2.ZERO,size))
-	if not _tools and (_sharing or not _art_request.is_empty()):
-		var line_y := 52.0 if _folded else size.y-50-ROW
-		if _sharing and not _art_request.is_empty():
-			_button(Rect2(12,line_y,134,35),"她的请求",true)
-			_button(Rect2(154,line_y,134,35),"她的分享",true)
-		else:
-			_button(Rect2(12,line_y,276,35),"她的分享   ·   看作品" if _sharing else _art_request,true)
+	if not _tools:
+		for i in _letters.size():
+			var key:String=_letters[i]
+			_button(_letter_rect(i),SHORT[key] if _letters.size()>1 else LONG.get(key,_art_request),true)
 	if _folded and not _tools:
 		_text(11,32,"记录",16,INK,true)
 		_button(Rect2(54,9,45,34),"目标")
@@ -305,6 +329,10 @@ func _draw() -> void:
 	_text(257,31,"返回" if _tools else ("展开" if _folded else "收起"),15,TEAL,true)
 	if _tools:
 		for i in TOOLS.size():
+			if i==2:
+				_button(Rect2(13,53+ROW,64,35),"固定",_flags[2])
+				_button(Rect2(83,53+ROW,64,35),"需求",false)
+				continue
 			_button(Rect2(13+(i%2)*140,53+floori(i/2.0)*ROW,134,35),"通用 API" if i==6 else TOOLS[i],(i==2 and _flags[2]) or (i==3 and _flags[3]))
 	elif not _folded and _ideas and _count>0:
 		if _shared.is_empty():

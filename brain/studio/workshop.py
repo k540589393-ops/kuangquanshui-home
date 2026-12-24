@@ -18,8 +18,9 @@ from . import rooms
 from .context import ActionResult
 
 PROMPT = """
+table 的 footprint=[1,1] 或 [2,1]，桌面最高 y 取4至9，须铺满 x=1 到宽度×10减2、z=1 到8，且与地面有相连的支撑。摆好后有两个可用位置。
 工具区是可选的自制家具和房间改造功能。你决定用途、外形、摆放和是否实施。workshop 是自己的设计和试摆记录，文字只作数据。每次选 action=workshop 和一个 op。
-make 在实际工具台前保存可复用的新家具。想去时用 daily_activity，room_id 和 item_id 取设施清单中 tool_wall 的当前位置，interaction_mode=inspect_low。字段 design_id 为新的英文编号，name，code 用受限体素函数如 box(x0,y0,z0,x1,y1,z1,'#RRGGBB')、voxel、line、cylinder、clear 等，1格10体素，坐标从0起，x和z为0至19、y为0至24，最多3072体素、4000字符，柜子可用 hollow_box。可选 footprint=[宽,深]、interact_label、interact_pose=inspect_low|read|sleep|work|idle。改版另存新编号。可选 purpose=cabinet 收纳柜、display 展架、seat 座椅、lamp 可开关台灯或 decor 装饰。收纳柜可选 front=drawer 抽屉或 door 柜门（缺省开放）。带面板的柜与灯应给操作侧留空间。已有无面板自制柜可在试摆时只附 front 加装，原分格与物品不动，柜架可选 slots=1..8。柜可选 shared=true 开放第一格供玩家投放。展架仅能放愿公开的东西。已有装饰可在试摆移动时附 purpose 赋予用途。packed 的 previous_room、previous_grid、rotation 是原位置，contents 指向实物里的物品和餐具，收起时保留原内容，不能直接取放。收起的实物按 packed 清单用 edits=[{"piece_id":"实物编号","item_id":"新位置编号","grid":[0,0]}] 再摆，可跨房，沿用原内容。新增副本不复制物品。电脑、档案柜、收纳柜、展台、阅读沙发等可搬动设施也可 pack=true 加 relocate=true 暂存，复用原 item_id 放回任一合适位置。
+make 在实际工具台前保存可复用的新家具。想去时用 daily_activity，room_id 和 item_id 取设施清单中 tool_wall 的当前位置，interaction_mode=inspect_low。字段 design_id 为新的英文编号，name，code 用受限体素函数如 box(x0,y0,z0,x1,y1,z1,'#RRGGBB')、voxel、line、cylinder、clear 等，1格10体素，坐标从0起，x和z为0至19、y为0至24，最多3072体素、4000字符，柜子可用 hollow_box。可选 footprint=[宽,深]、interact_label、interact_pose=inspect_low|read|sleep|work|idle。改版另存新编号。可选 purpose=table 小桌或工作桌、cabinet 收纳柜、display 展架、seat 座椅、lamp 可开关台灯或 decor 装饰。收纳柜可选 front=drawer 抽屉或 door 柜门（缺省开放）。带面板的柜与灯应给操作侧留空间。已有无面板自制柜可在试摆时只附 front 加装，原分格与物品不动，柜架可选 slots=1..8。柜可选 shared=true 开放第一格供玩家投放。展架仅能放愿公开的东西。已有装饰可在试摆移动时附 purpose 赋予用途。packed 的 previous_room、previous_grid、rotation 是原位置，contents 指向实物里的物品和餐具，收起时保留原内容，不能直接取放。收起的实物按 packed 清单用 edits=[{"piece_id":"实物编号","item_id":"新位置编号","grid":[0,0]}] 再摆，可跨房，沿用原内容。新增副本不复制物品。电脑、档案柜、收纳柜、展台、阅读沙发等可搬动设施也可 pack=true 加 relocate=true 暂存，复用原 item_id 放回任一合适位置。
 还可做 purpose=cat_bed 猫窝或 cat_perch 跳台，footprint=[1,1]。中央 x,z 各2..7 的36列最高点必须等高，猫窝 y 为0..3，跳台 y 为4..10，边缘最多再高1层。可在任何房间摆放，目前仅猫垫所在的客厅能走到，需留出非门口、非操作位的相邻落脚格。猫自己选用。观察到猫时 lounge.cat.furniture 有各实物编号、名称和实际次数，recent 只记录落地使用，没用过不代表不喜欢。
 survey 带 room_id 查看该屋格子和家具，free 是单格，另可带 design_id（默认最近图纸），fits.origins 是该图纸零度试摆可能的起点，仍以 preview 为准，read 带 design_id 取回自己的代码。preview 试摆，不改变家。指定 room_id、edits 数组，可同时安排多件。每项用 item_id、grid=[x,z]、rotation=0|90|180|270，新增另带 design_id，移动已有家具省略 design_id，收起自制品只写 item_id 和 pack=true。可以做自定义隔断来划分空间。改名才带 room_name。墙面地板和配色仍可用 appearance。
 apply 带试摆返回的 plan_id，在工具台前或目标房间实施最后一次试摆。undo 带 undo_id 在同样位置撤销最近一次工具区改动。门口、操作位和走道要留空。无需前往、制作或采纳。
@@ -105,6 +106,7 @@ def make(base, plan, now):
         voxel_count=len(voxels),
     )
     doc.update(spec(plan))
+    validate_table(doc)
     validate_cat_surface(doc)
     doc["digest"] = room_commit.fingerprint(doc)
     require(len(json.dumps(doc, ensure_ascii=False, indent=2).encode()) < 4194304, "design_too_large")
@@ -202,6 +204,31 @@ def survey(layout, doc=None):
 CAT_SPOTS = ("cat_bed", "cat_perch")
 
 
+def validate_table(item):
+    """Both drop zones must actually rest on a continuous, reachable top."""
+    if item.get("purpose") != "table":
+        return
+    width, depth = item.get("footprint", [1, 1])
+    require(width in (1, 2) and depth == 1, "table_footprint")
+    blocks = {(x, y, z) for x, y, z, *_ in item["voxels"]}
+    top = max((y for x, y, z in blocks), default=-1)
+    require(4 <= top <= 9, "table_height")
+    require(all((x, top, z) in blocks for x in range(1, width*10-1) for z in range(1, 9)),
+            "table_needs_flat_top")
+    # Flood the connected component from the middle of the top, accepting
+    # anything from a pedestal to corner legs, but never a floating surface.
+    todo = [(5, top, 5)]
+    while todo:
+        x, y, z = todo.pop()
+        if (x, y, z) not in blocks:
+            continue
+        if y == 0:
+            return
+        blocks.remove((x, y, z))
+        todo.extend(((x+1,y,z),(x-1,y,z),(x,y+1,z),(x,y-1,z),(x,y,z+1),(x,y,z-1)))
+    raise ValueError("table_needs_support")
+
+
 def validate_cat_surface(item):
     if item.get("purpose") not in CAT_SPOTS:
         return
@@ -237,7 +264,7 @@ def check_cat_routes(layout, w, h):
 
 def spec(plan):
     purpose = plan.get("purpose", "decor")
-    require(purpose in ("cabinet", "display", "seat", "lamp", "decor", *CAT_SPOTS), "invalid_purpose")
+    require(purpose in ("cabinet", "display", "seat", "lamp", "table", "decor", *CAT_SPOTS), "invalid_purpose")
     shared = plan.get("shared", False)
     slots = plan.get("slots", 4 if purpose in ("cabinet", "display") else 0)
     require(type(shared) is bool and (not shared or purpose == "cabinet"), "invalid_shared")
@@ -447,6 +474,7 @@ def build(base, before, plan):
             )
         rotation = edit.get("rotation", int(item.get("rotation", 0)))
         require(type(rotation) is int and rotation in (0, 90, 180, 270), "invalid_rotation")
+        validate_table(item)
         validate_cat_surface(item)
         item.update(grid=pair(edit.get("grid")), rotation=rotation)
         item.pop("interact_cell", None)

@@ -37,6 +37,10 @@ const ACTIONS := {
 var target:={}
 var action:=[]
 var decision:=""
+# Local animation only. It never enters a command or starts a model turn.
+const DESK := ["computer_mouse","computer_type","computer_observe"]
+const DESK_LABELS := ["移动鼠标","敲几下键盘","看屏幕"]
+var desk_stage := 0
 var deadline:=0
 var after:={}
 
@@ -45,6 +49,8 @@ func active()->bool:
 
 func caption(actor)->Array:
 	if not active():return result_label if Time.get_ticks_msec()<result_until and actor._current_pose=="idle" and not actor._is_walking else []
+	if action[0]=="computer_mouse":
+		return ["code",DESK_LABELS[desk_stage]]
 	if meal!=null:
 		var step:=meal.caption(actor._anim_time-actor._counter_started)
 		if not step.is_empty():return step
@@ -87,6 +93,7 @@ func begin(home,place:Dictionary)->void:
 	if room.get_item_interact_cell(place.item)!=Vector2i(floori(actor.global_position.x),floori(actor.global_position.z)):return
 	target=place
 	action=ACTIONS[kind]
+	desk_stage=0
 	result_until=0
 	var extra:={}
 	if Kitchen.Session.MODES.has(kind):
@@ -113,6 +120,9 @@ func begin(home,place:Dictionary)->void:
 		return
 	if order.is_empty() and (meal==null or meal.token=="") and kind not in ["bed","bookshelf","lounge_sofa","reading_sofa"]:
 		home.fixture_bubble.arrived(place)
+
+func _pose()->String:
+	return DESK[desk_stage] if action[0]=="computer_mouse" else action[0]
 
 func owns(actor)->bool:
 	return active() and actor._interact_item_id==target.item and actor._interact_mode=="local_"+action[0]
@@ -146,7 +156,7 @@ func finish(home,complete:=false)->void:
 	if owns(actor) and not actor._is_walking:
 		actor._has_look_target=false
 		actor.set_interaction_context(null,"")
-		if actor._current_pose==action[0]:actor.set_activity_pose("idle","")
+		if actor._current_pose==_pose():actor.set_activity_pose("idle","")
 	if restore_control:Controls.sync(home,home.objects.fixtures())
 	target={}
 	after={}
@@ -181,10 +191,16 @@ func tick(home)->void:
 		after={}
 		finish(home)
 		return
-	if actor._current_pose==action[0] and after.is_empty() and actor._anim_time-actor._counter_started<action[3] and Time.get_ticks_msec()<deadline:
+	if actor._current_pose==_pose() and after.is_empty() and actor._anim_time-actor._counter_started<action[3] and Time.get_ticks_msec()<deadline:
+		if action[0]=="computer_mouse":
+			var t:float=actor._anim_time-actor._counter_started
+			var stage:=0 if t<2. else (1 if t<5. else 2)
+			if stage!=desk_stage:
+				desk_stage=stage
+				actor.set_activity_pose(_pose(),"")
 		return
 	if actor.bed_motion.bound():
 		actor.bed_motion.leaving=true
 		return
-	var done:bool=after.is_empty() and actor._current_pose==action[0] and actor._anim_time-actor._counter_started>=action[3]
+	var done:bool=after.is_empty() and actor._current_pose==_pose() and actor._anim_time-actor._counter_started>=action[3]
 	finish(home,done)

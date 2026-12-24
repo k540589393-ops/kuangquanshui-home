@@ -343,6 +343,7 @@ func _process(delta: float) -> void:
 	if ticks >= _next_clock_poll:
 		_next_clock_poll = ticks + 1000
 		_refresh_clock(Time.get_datetime_dict_from_system(false))
+		home_clock.ambience.listen(home_clock.sky,not _is_live_mode or autonomy.is_silent() or company.mode!="available" or audience_panel.privacy_veil)
 	objects.sync_wall(delta)
 	if doorstep.active(): doorstep.tick(delta)
 	if objects._ready: objects.friend.tick(self,objects._state.get("friend",{}),delta)
@@ -457,9 +458,27 @@ func _side_action(action: String) -> void:
 			if company_panel.visible: company_panel.play()
 		"她的请求": _toggle_art()
 		"她的分享": _toggle_art(true)
+		"同桌","客厅","礼物":
+			if action not in life_sidebar._letters: return
+			if autonomy.kitchen==null or lounge==null: return
+			var current:Dictionary=autonomy.kitchen.ledger._state
+			if action not in life_sidebar._waiting(current,lounge.ledger._state,Time.get_unix_time_from_system()): return
+			match action:
+				"同桌":
+					_toggle_kitchen()
+					if kitchen_panel.visible: kitchen_panel.show_notice("invite")
+				"客厅": _toggle_lounge(true)
+				"礼物":
+					var uid:String=current.market.outgoing.uid
+					_toggle_workshop(uid)
+					if workshop_panel.visible: workshop_panel.browser.show_parcel(uid)
 		"通用 OpenAI 接口": _open_private_panel(api_panel)
 		"外观": _toggle_appearance()
-		"需求": _toggle_need_strip()
+		"固定需求": _toggle_need_strip()
+		"需求":
+			if _can_view_need_panel(true):
+				if hud.need_panel.pinned: hud.need_panel.dismiss()
+				hud.need_panel.toggle()
 		"气泡": _on_tray_menu_id_pressed(BUBBLE_MENU)
 		"光照": _on_lighting_cycle_pressed()
 		"跟随": _focus_zone(1)
@@ -473,6 +492,8 @@ func _wallpaper_click(packed: int) -> void:
 	if resident_screen.blocked or not _wallpaper_active or kitchen_panel.visible or lounge_panel.visible or appearance_panel.visible or workshop_panel.visible or art_panel.visible or api_panel.visible or company_panel.visible or goal_panel.visible or foyer_panel.visible or privacy_veil.active:
 		return
 	var point := Vector2((packed >> 16) & 0xFFFF, packed & 0xFFFF) * get_viewport().get_visible_rect().size / 10000.0
+	if hud.need_panel.consume(point):
+		return
 	if handplay.activate(point) or spot_card.activate(point) or fixture_bubble.activate(point) or play_dock.activate(point) or desktop_toolbar.activate(point) or life_sidebar.activate(point) or cottage_views.activate(point) or home_clock.activate(point):
 		return
 	if audience_panel.visible and audience_panel.handle_desktop_click(point):
@@ -1482,7 +1503,7 @@ func _check_need_panel() -> void:
 		lounge_panel.dismiss()
 	if kitchen_panel.visible and not _can_use_kitchen():
 		kitchen_panel.dismiss()
-	if not _can_view_need_panel(hud.need_panel.pinned):
+	if not _can_view_need_panel(hud.need_panel.pinned or hud.need_panel.visible):
 		hud.need_panel.dismiss()
 
 
@@ -1569,7 +1590,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.keycode == KEY_G and room_builder.use_connected_shell:
 				_view_entry()
 				get_viewport().set_input_as_handled()
-			elif event.keycode == KEY_N and _can_view_need_panel():
+			elif event.keycode == KEY_N and _can_view_need_panel(true):
 				hud.need_panel.toggle()
 				get_viewport().set_input_as_handled()
 			elif event.keycode != KEY_N and room_builder.use_connected_shell:
@@ -1594,6 +1615,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					var mouse_screen := DisplayServer.mouse_get_position()
 					_drag_window_offset = mouse_screen - DisplayServer.window_get_position()
 			elif mb.pressed:
+				if hud.need_panel.consume(mb.position):
+					get_viewport().set_input_as_handled()
+					return
 				if mb.double_click and play_dock.visible: return
 				if _hit_cat(mb.position):
 					if not mb.double_click:

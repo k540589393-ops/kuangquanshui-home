@@ -2,7 +2,7 @@ extends RefCounted
 
 # A receipt can outlive unpacking. A live piece always takes precedence.
 const PATH := "res://data/works/workshop/.packed/"
-const NAMES := {"cabinet":"收纳柜","display":"展架","seat":"座椅","cat_perch":"猫跳台","cat_bed":"猫窝",
+const NAMES := {"table":"小桌","cabinet":"收纳柜","display":"展架","seat":"座椅","cat_perch":"猫跳台","cat_bed":"猫窝",
 	"computer":"电脑","archive_cabinet":"档案柜","storage_box":"收纳柜","display_case":"展架",
 	"reading_sofa":"阅读座椅","potted_plant":"盆栽","linen_rack":"浴巾架","bookshelf":"书柜"}
 

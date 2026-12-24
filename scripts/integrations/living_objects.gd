@@ -4,6 +4,7 @@ signal wall_changed
 signal public_sources_changed
 signal journal_changed
 const Exhibits := preload("display_items.gd")
+const Still := preload("still_life.gd")
 const Packed := preload("packed_items.gd")
 const Ware := preload("tableware.gd")
 const Friend := preload("paper_friend.gd")
@@ -36,7 +37,7 @@ const Study := preload("study_folders.gd")
 const Store := preload("lounge_store.gd")
 const PATH := "res://data/.objects/state.json"
 const BUILTINS := {"washbasin":"basin","window":"sill","lounge_sofa":"niche","souvenir_shelf":"niche","potted_plant":"planter","linen_rack":"linen","diary":"journal","bed":"bedside","wardrobe":"closet","easel":"easel","fridge":"cookbook","paint_bench":"palette","photo_wall":"gallery","tool_wall":"test",
-	"storage_box":"cabinet","display_case":"display","reading_sofa":"seat",
+	"dining_table":"table","storage_box":"cabinet","display_case":"display","reading_sofa":"seat",
 	"bookshelf":"shelf","computer":"desk","archive_cabinet":"archive"}
 const LABELS := {"unlink_source":"移除成果引用","preview":"试用工具","resize":"调整分格","put":"放入物品","take":"取出物品","show":"布置展架","sit":"坐一会儿",
 	"craft":"制作小物","file":"整理项目夹","publish":"发布工具","retire":"收回展示","review":"查看反馈"}
@@ -119,7 +120,7 @@ static func describe(item: Dictionary) -> Dictionary:
 		uid = str(item.get("piece_id",""))
 		slots = int(item.get("slots",0))
 		shared = item.get("shared",false) == true
-		if role not in ["cabinet","display","seat","lamp"] or uid.is_empty() or not uid.is_valid_identifier():
+		if role not in ["cabinet","display","seat","lamp","table"] or uid.is_empty() or not uid.is_valid_identifier():
 			return {}
 	if role.is_empty() or (role in ["cabinet","display"] and (slots < 1 or slots > 8)):
 		return {}
@@ -142,6 +143,7 @@ func fixtures() -> Dictionary:
 				duplicate[f.uid] = true
 			f.slots = int(_state.get("capacities",{}).get(f.uid,f.slots))
 			f.room_id = rid
+			Still.describe(f,item)
 			if Pieces.ANCHORS.has(item.type): f.extra=Pieces.ANCHORS[item.type]
 			if f.role=="planter": f.mount=JSON.stringify([rid,item.get("grid"),item.get("rotation",0)]).sha256_text()
 			f.location = str(layout.room_name).left(18)
@@ -223,7 +225,7 @@ func context() -> Dictionary:
 	var shelf:=false
 	for f in places.values():
 		if f.role=="shelf": shelf=true
-	return {"home_pieces":Pieces.view(_state.get("pieces",{}),places),"occasions":_state.get("occasions",{}).duplicate(true),"visitors":Visitors.view(_home,_state,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"outside":Outside.view(_state,places,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"market":Market.view(_home.autonomy.kitchen.ledger._state),"friend":friend.view(_state.get("friend",{})),"dripper":_state.get("dripper",{}).duplicate(true),"garden":Garden.context(_state.garden,places,int(Time.get_unix_time_from_system())),
+	return {"keepsakes":Still.view(_state,places),"home_pieces":Pieces.view(_state.get("pieces",{}),places),"occasions":_state.get("occasions",{}).duplicate(true),"visitors":Visitors.view(_home,_state,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"outside":Outside.view(_state,places,_home.home_clock.sky,int(Time.get_unix_time_from_system())),"market":Market.view(_home.autonomy.kitchen.ledger._state),"friend":friend.view(_state.get("friend",{})),"dripper":_state.get("dripper",{}).duplicate(true),"garden":Garden.context(_state.garden,places,int(Time.get_unix_time_from_system())),
 		"linen":Linen.context(_state.linen,places,int(Time.get_unix_time_from_system())),"bedside":Bedside.context(_home,_state.bedside),"sketch":Sketch.context(_home,_state.sketch,places),"prints":_state.prints.duplicate(true),"atelier":_atelier_view(),"folio":Folio.context(_state),"gallery":ExhibitRoom.context(_state),"textiles":Textiles.context(_home,_state,places),"mailbox":_home.foyer.tray_view() if _home.foyer!=null else {},
 		"joinery":Joinery.context(_home,_state),"small_tools":SmallTools.context(_state),"study_aids":StudyAids.context(_state,_printed_library()),"library":Books.context(_printed_library(),shelf),"rev":_state.rev,"shared_items":visible_items(),"fixtures":places.values(),"objects":_state.objects.duplicate(true),
 		"folders":_state.folders.duplicate(true),"last":_state.get("last",{}).duplicate(true)}
@@ -245,6 +247,7 @@ func _save(candidate: Dictionary) -> bool:
 	var journal:bool=candidate.bedside.display!=_state.bedside.display
 	var lighting:bool=candidate.bedside.lamps!=_state.bedside.lamps or candidate.bedside.quiet_until!=_state.bedside.quiet_until
 	_state = candidate
+	Still.sync(_home,candidate,fixtures())
 	if candidate.has("pieces"): Pieces.sync(_home,candidate.pieces,fixtures())
 	if candidate.has("fittings"): Controls.sync(_home,fixtures())
 	if exhibits_changed: Exhibits.sync(_home,_state.objects,fixtures())
@@ -326,6 +329,7 @@ func _occupied(uid:String,slot:int) -> bool:
 
 
 static func label(op:String) -> String:
+	if op in Still.LABELS:return Still.LABELS[op]
 	if op in Pieces.LABELS: return Pieces.LABELS[op]
 	if op in Anniversaries.LABELS: return Anniversaries.LABELS[op]
 	if op in Visitors.LABELS: return Visitors.LABELS[op]
@@ -351,6 +355,7 @@ static func label(op:String) -> String:
 
 
 static func pose(op) -> String:
+	if op in Still.LABELS:return "inspect_low"
 	if op in Pieces.LABELS: return "inspect_low"
 	if op in Anniversaries.LABELS: return "diary_write" if op=="day_letter" else "read"
 	if op in Visitors.LABELS: return "inspect_low" if op in ["take_parcel","offer_water"] else "read"
@@ -389,6 +394,7 @@ func sync_wall(delta:float) -> void:
 	_wall_delay=0.25
 	# Read-only for this pass. Never retain across layout edits or door transitions.
 	var current := fixtures()
+	Still.sync(_home,_state,current)
 	Pieces.sync(_home,_state.get("pieces",{}),current)
 	Visitors.sync(_home,_state)
 	Outside.sync(_home,_state,current)
@@ -509,6 +515,7 @@ func _atelier_view() -> Dictionary:
 
 func _change(next: Dictionary, f: Dictionary, order: Dictionary) -> bool:
 	var op = order.get("op")
+	if op in Still.LABELS:return Still.change(next,fixtures(),f,order)
 	if op in Pieces.LABELS: return Pieces.change(next,f,order)
 	if op in Anniversaries.LABELS: return Anniversaries.change(_home,next,f,order)
 	if op in Visitors.LABELS: return Visitors.change(_home,next,f,order)
@@ -661,6 +668,10 @@ func confirm_effect(order:Dictionary,decision:String) -> bool:
 		return bowl.get("at")=="@hand" if op=="fetch_bowl" else bowl.get("at")==order.uid and bowl.get("slot")==order.slot
 	if not _store.current() or not _state.used.has(decision): return false
 	if _state.last.uid!=order.uid or _state.last.op!=op: return false
+	if op in Still.LABELS:
+		var row:Dictionary=_state.keepsakes[order.object_id]
+		if op=="use_keepsake":return row.at==order.uid and row.uses>0
+		return row.at==order.uid and row.slot==order.slot if op=="place_keepsake" else row.at==""
 	if op in Controls.LABELS:
 		var f:Dictionary=fixtures().get(order.uid,{})
 		return f.has("controls") and op not in f.controls
@@ -668,3 +679,11 @@ func confirm_effect(order:Dictionary,decision:String) -> bool:
 		var obj:Dictionary=_state.objects.get(order.object_id,{})
 		return obj.get("at")=="hand" if op=="take" else obj.get("at")==order.uid and obj.get("slot")==order.slot
 	return op in ["sit","seat_read"]
+
+
+
+func guest_keepsake(uid:String,rev:int,order:Dictionary)->bool:
+	if not available() or rev!=_state.rev or not _home.character.facility_op.is_empty():return false
+	var places:=fixtures()
+	var next:=_state.duplicate(true)
+	return Still.change(next,places,places.get(uid,{}),order,true) and _save(next)

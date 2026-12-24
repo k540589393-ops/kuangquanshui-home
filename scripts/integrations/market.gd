@@ -86,7 +86,8 @@ static func _change(objects,next:Dictionary,m:Dictionary,f:Dictionary,o:Dictiona
 				if not _free(objects,next,f,o.get("slot")) or o.slot==1: return false
 				var id:=decision.sha256_text().left(20)
 				if m.items.has(id): return false
-				m.items[id]={"kind":product,"at":f.uid,"slot":o.slot}
+				m.items[id]={"kind":product,"at":f.uid,"slot":o.slot,
+						"origin":{"from":"shop","material":product,"received":Time.get_datetime_string_from_system()}}
 			m.cash-=cost
 			m.spent+=cost
 			m.list.erase(product)

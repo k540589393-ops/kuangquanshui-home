@@ -240,7 +240,9 @@ def load_recent_local_experiences(root, today_iso, limit=8):
                 e = json.loads(raw)
             except ValueError:
                 continue
-            if not isinstance(e, dict) or private_activity(e) or e.get("is_test") or e.get("test"):
+            if (not isinstance(e, dict) or private_activity(e) or e.get("visibility") == "private"
+                    or e.get("record_eligible") is False or any(e.get(k) for k in
+                    ("is_test", "test", "isolated", "private_period", "deleted", "retracted"))):
                 continue
             src = str(e.get("source", "")).strip().lower()
             if src in ("test", "isolated_test"):

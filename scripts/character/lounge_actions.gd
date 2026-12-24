@@ -1,6 +1,7 @@
 extends RefCounted
 const Props := preload("res://scripts/voxel/lounge_props.gd")
 var _cup: Node3D
+var _water := false
 var _crumb: Node3D
 
 
@@ -24,7 +25,7 @@ func animate(a, delta: float) -> void:
 		clear()
 		return
 	var t: float = a._anim_time - a._counter_started
-	if a._current_pose in ["lounge_sit","tea_sip"]:
+	if a._current_pose in ["lounge_sit","tea_sip","water_sip"]:
 		_sit(a,room._item_nodes[id],t,delta)
 	else:
 		var play: bool = a._current_pose == "cat_play"
@@ -57,8 +58,12 @@ func _sit(a, sofa: Node3D, t: float, delta: float) -> void:
 		if body.to_global(Vector3.UP*0.42).distance_to(seat) < 0.055 and t > 0.65:
 			a.household_contact = true
 		return
-	if not is_instance_valid(_cup) or _cup.get_parent() != body:
-		_cup = Props.cup(false)
+	var water: bool = a._current_pose == "water_sip"
+	if not is_instance_valid(_cup) or _cup.get_parent() != body or water != _water:
+		if is_instance_valid(_cup):
+			_cup.queue_free()
+		_water = water
+		_cup = Props.cup(false, water)
 		body.add_child(_cup)
 	_cup.show()
 	var lift := smoothstep(1.2,2.7,t) * (1.0-smoothstep(4.4,6.2,t))

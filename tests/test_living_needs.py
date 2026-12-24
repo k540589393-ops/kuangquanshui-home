@@ -109,6 +109,21 @@ class Living(legacy.RoomFixture):
         self.step()
         self.assertLess(self.view["levels"]["company"],56)
 
+    def test_explicit_feelings_are_optional_and_private(self):
+        self.step(dict(feel={"solitude":80, "inspiration":63, "comfort":90}))
+        self.tick()
+        self.step()
+        e=self.view["experience"]
+        self.assertEqual(e["company"]["self"], {"solitude":80})
+        self.assertEqual(e["fun"]["self"], {"inspiration":63})
+        self.assertNotIn("inspiration", json.dumps(self.posts))
+        self.assertNotIn("inspiration", (self.base/"studio_history.jsonl").read_text())
+        self.step(dict(participate=["energy"]))
+        self.step()
+        self.assertFalse(self.view["experience"])
+        self.assertNotIn("inspiration", self.path.read_text())
+        self.assertNotIn("environment", self.view)
+
     def test_her_feedback_has_priority(self):
         r=self.step(action="daily_activity",item_id="sunny_cat",interaction_mode="pet_cat")
         self.tick()

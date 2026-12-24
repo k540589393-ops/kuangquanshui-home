@@ -157,11 +157,15 @@ var _scheduled_rest:=false
 var _sleep_check:=0.
 
 
-func _same_rest(id:String) -> bool:
+func _same_rest(id:String, require_rest:=false) -> bool:
 	var file:=FileAccess.open("res://data/.sleep_schedule.json",FileAccess.READ)
 	if not file or file.get_length()>262144 or id.is_empty(): return false
 	var schedule=JSON.parse_string(file.get_as_text())
-	return schedule is Dictionary and schedule.get("active")==true and schedule.get("set_by_decision_id")==id
+	if not (schedule is Dictionary and schedule.get("active")==true and schedule.get("set_by_decision_id")==id):
+		return false
+	if not require_rest: return true
+	var wake = schedule.get("wake_at_ts")
+	return schedule.get("action")=="rest" and (wake is float or wake is int) and wake>Time.get_unix_time_from_system()
 
 
 func _sync_rest(delta:float) -> void:
@@ -181,10 +185,15 @@ func _sync_rest(delta:float) -> void:
 		if character.bed_motion.contact: character.bed_motion.waking=true
 var _rest_position := Vector3.ZERO
 var _was_resting := false
+var _bed_usec := 0
+var _moving_usec := 0
+var _focused_usec := 0
+var _prior_effort := ""
 
 
 func need_clock() -> Dictionary:
 	return {"session": _need_session, "online_s": _online_usec / 1e6,
+			"bed_s": _bed_usec / 1e6, "moving_s": _moving_usec / 1e6, "focus_s": _focused_usec / 1e6,
 			"rest_s": _rest_usec / 1e6, "room_visit": _room_visit, "cell_visit": _cell_visit}
 
 
@@ -245,6 +254,13 @@ func _tick_need_clock(tick_usec: int, wall_sec: float) -> void:
 	# A player-directed nap has no studio ID. Only real, uninterrupted contact counts.
 	if character._interact_mode=="local_sleep" and character._current_pose=="sleep":
 		resting=_rest_is_visible() and character.bed_motion.bed_id==character._interact_item_id
+	var effort := ""
+	if resting:
+		effort = "bed" if character._current_pose == "sleep" else "rest"
+	elif character._is_walking:
+		effort = "moving"
+	elif not _active_event_id.is_empty() and character._current_pose in ["cook","paint","computer_type","computer_mouse","wash_food","read"]:
+		effort = "focus"
 	# Use monotonic real time, independent of animation speed. Discard gaps
 	# across system sleep, stalled frames or a wall-clock adjustment.
 	if (_need_last_tick >= 0 and elapsed > 0 and elapsed <= 2000000
@@ -252,6 +268,12 @@ func _tick_need_clock(tick_usec: int, wall_sec: float) -> void:
 		_online_usec += elapsed
 		if resting and _was_resting:
 			_rest_usec += elapsed
+		if _prior_effort == effort:
+			match effort:
+				"bed": _bed_usec += elapsed
+				"moving": _moving_usec += elapsed
+				"focus": _focused_usec += elapsed
+	_prior_effort = effort
 	_need_last_tick = tick_usec
 	_need_last_wall = wall_sec
 	_was_resting = resting
@@ -352,7 +374,11 @@ func restore_after_layout_ready() -> void:
 	# Reconcile restored decision with actual built room layout, item existence, and character grid.
 	if _restore_status != "pending_layout_sync" or room_builder == null or character == null:
 		return
-	if _scheduled_rest and active_decision_status=="holding_current" and current_activity_name=="休息":
+	# A finished wash can leave a fixture ID with an empty label. Restore
+	# only a matching voluntary rest, never the prior use or its animation.
+	if _scheduled_rest and active_decision_status=="holding_current" and (
+			current_activity_name=="休息" or (current_activity_name.is_empty()
+			and character._current_pose=="idle" and _same_rest(active_decision_id,true))):
 		character.quiet_rest=true
 		_restore_status="restored_consistent"
 		return
@@ -706,11 +732,18 @@ func _finish_experience() -> void:
 				if shown.id==facility.get("object_id") and shown.uid==facility.uid:
 					public_kind=shown.kind
 					break
+		var consumed := ""
+		if contact_val and facility.op=="use_keepsake":
+			var key: String = facility.get("object_id","")
+			var row: Dictionary = kitchen.objects._state.get("keepsakes",{}).get(key,{})
+			if row.get("level",0)>0:
+				consumed = {"cup":"cup_sip","tin":"cookie"}.get(key,"")
 		if not contact_val or not kitchen.objects.finish(room_builder.active_room_id,current_item_id,facility,owner_id,req):
 			final_status="partial"
 			fail_reason="facility_changed_or_interrupted"
 		else:
 			_experience["facility_op"]=facility.op
+			if consumed!="": _experience.consumed=consumed
 			if not _experience.get("install_id","").is_empty():
 				_experience.facility_uid=facility.uid
 				_experience.effect_verified=kitchen.objects.confirm_effect(facility,owner_id)
@@ -732,7 +765,7 @@ func _finish_experience() -> void:
 			kitchen.lounge.interrupt(req,false)
 		_lounge_decision = ""
 		if actual_pose == req:
-			var seated := req in ["tea_sip","lounge_sit"] and final_status == "completed"
+			var seated := req in ["tea_sip","water_sip","lounge_sit"] and final_status == "completed"
 			var after := "lounge_sit" if seated else ("watch_cat" if req in ["cat_play","cat_feed"] else "idle")
 			character.set_activity_pose(after,"")
 			current_activity_name = {"lounge_sit":"在沙发上小坐","watch_cat":"看小橘猫","idle":"休息"}[after]
@@ -756,6 +789,7 @@ func _finish_experience() -> void:
 				if order.get("op") in ["mark_recipe","take_loaf","halve_loaf","pour_water","carry_plate","park_bowl","lift_bowl","wash_bowl"]: _experience.facility_op=order.op
 				if order.get("op")=="arrange" and order.has("bowl"): _experience.facility_op="arrange_bowl"
 				if req == "eat":
+					_experience["meal_groups"] = meal.get("meal_groups", [])
 					_experience["meal_satiety"] = int(meal.get("satiety", 0))
 				if room_builder.get_item_config(current_item_id).get("type") == "fridge":
 					_set_item_active(current_item_id, false)
@@ -1127,7 +1161,7 @@ func direct_to_item(item_id: String, by_visitor: bool = false, custom_thought: S
 	if fixture:
 		var cooking_pose: bool = (interaction_extra.get("cooking") is Dictionary
 				and KitchenSession.pose_for(item_type, interaction_extra.cooking) == interaction_mode)
-		var bath:bool=(item_type=="washbasin" and interaction_mode=="inspect_low" and autonomous
+		var bath:bool=(item_type in ["washbasin","dining_table"] and interaction_mode=="inspect_low" and autonomous
 				and decision_source=="autonomous_studio" and kitchen!=null and kitchen.objects!=null
 				and interaction_extra.get("facility") is Dictionary
 				and not kitchen.objects.test_order(room_builder.active_room_id,item_id,interaction_extra.facility,decision_id,interaction_mode).is_empty())
@@ -1309,7 +1343,7 @@ func _on_character_arrived() -> void:
 			})
 
 	# The floor bath shares the approach cell, not the tap or hand-washing receipt.
-	var bath:bool=item_type=="washbasin" and _pending_task.get("interaction_extra",{}).has("facility")
+	var bath:bool=item_type in ["washbasin","dining_table"] and _pending_task.get("interaction_extra",{}).has("facility")
 	if not bath and (not fixture or reached_target):
 		_set_item_active(current_item_id, true)
 	if not bath and fixture and reached_target:

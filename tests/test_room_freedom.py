@@ -99,6 +99,31 @@ class RoomFixture(unittest.TestCase):
 
 
 class RoomFreedomTests(RoomFixture):
+
+    def test_rest_options_and_target_validation(self):
+        self.assertTrue(self.decide("world_expand", op="enter_room", room_id="bathroom")["ok"])
+        self.assertTrue(self.decide("keep_current")["ok"])
+        options = self.payloads[-1]["rest_options"]
+        self.assertEqual(options["beds"], [dict(action="rest",room_id="bedroom",item_id="my_bed")])
+        self.assertTrue(self.decide(**options["here"])["ok"])
+        self.assertEqual(self.rid,"bathroom")
+        self.assertFalse(self.decide("rest",item_id="my_bed")["ok"])
+        self.assertFalse(self.posts)
+        self.assertFalse(self.decide("rest",room_id="bedroom",item_id="stale")["ok"])
+        self.assertFalse(self.posts)
+        self.assertTrue(self.decide(**options["beds"][0],sleep_until="11:30")["ok"])
+        self.assertEqual(self.rid,"bedroom")
+        self.assertEqual(self.posts[-1][1]["interaction_mode"],"sleep")
+        self.assertIn("wake_at",sleep_schedule.load_sleep_schedule(self.base))
+
+    def test_explicit_daily_bed_sleep_keeps_schedule(self):
+        result = self.decide(room_id="bedroom",item_id="my_bed",interaction_mode="sleep",sleep_minutes=30)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.rid,"bedroom")
+        gate = sleep_schedule.check_wake_gate(self.base,live_state=self.state(),
+                                             now_dt=datetime.datetime(2026,12,20,10,40))
+        self.assertFalse(gate["should_run"])
+
     def test_walk_rejection_retains_only_known_reasons_without_retry(self):
         for error, expected in (("room_busy", "room_busy"), ("door_changed", "door_changed"),
                                 ("untrusted details", "walk_rejected")):

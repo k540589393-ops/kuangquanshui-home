@@ -49,6 +49,7 @@ def check(root):
     assert(not main.camera_follow_character and main._camera_pivot.position != view)
     main.desktop_mode.set_mode(0)
     main._sync_desktop_toolbar()
+    if main.play_dock.visible: main.play_dock.choose(6)
     main._desktop_action(2)
     var panel = main.art_panel
     assert(panel.visible and panel.capture_blocked)

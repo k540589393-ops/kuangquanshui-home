@@ -171,10 +171,15 @@ def step(
                            or (not is_isolated and http_callable is None and llm_callable is None
                                and BRIDGE_URL == "http://127.0.0.1:17890" and room_state.get("home_live") is True)))
     initiative_history = [] if scheduled_room else None
+    from studio import recall
+    import home_life
+    recall_context = {} if (scheduled_room and trigger == "scheduled_heartbeat" and not use_standby
+                            and not room_state.get("autonomy_paused") and not home_life.private_activity(room_state)
+                            and not (room_state.get("silent_mode") or {}).get("active")) else None
     user_payload = build_payload(
         base_dir=base_dir, ws_root=ws_root, now_iso=now_iso, room_state=room_state,
         layout=layout, active_project=active_project, current_canvas=current_canvas,
-        initiative_history=initiative_history,
+        initiative_history=initiative_history, recall_context=recall_context,
     )
 
     if use_standby and (trigger not in ("scheduled_heartbeat", "focus_continuation")
@@ -218,7 +223,14 @@ def step(
             objects = kitchen_view.pop("facilities", None)
             if isinstance(objects,dict) and objects.get("fixtures"):
                 user_payload["facilities"] = {**objects, "sources":facilities.sources(base_dir,is_isolated)}
+                if isinstance(objects.get("linen"),dict):
+                    user_payload["facilities"]["linen_actions"] = facilities.linen_actions(
+                        objects, user_payload.get("world_overview",{}))
                 workshop.link_inventory(user_payload.get("workshop", {}), objects, kitchen_view)
+                view = daily_context.surface_view(layout, room_state, objects)
+                if view is not None:
+                    user_payload["surface_view"] = view
+                    prompt += daily_context.SURFACE_PROMPT
                 prompt += facilities.PROMPT
                 from studio import anniversaries
                 seen = objects.get("occasions", {})
@@ -275,9 +287,11 @@ def step(
             if meal_sources:
                 kitchen_view["sketch_meals"] = list(meal_sources)
                 prompt += "若某份自己做的餐给了你灵感，可在画架所在房间 paint_canvas 的 new 顶层带 meal_id，选 kitchen.sketch_meals 中确切盘号，另给自己构思的 operations。不会自动取色或复制餐盘，也可完全忽略。\n"
+            kitchen_view["meal_options"] = kitchen.meal_options(kitchen_view, user_payload.get("world_overview") or {})
             user_payload["kitchen"] = kitchen_view
             prompt += kitchen.PROMPT
     if ticket and not ticket.get("dormant"):
+        needs.attach_environment(ticket, user_payload, room_state)
         user_payload["life_needs"] = ticket["view"]
         if ticket["view"].get("mode") == "living":
             prompt += needs.LIVING_PROMPT
@@ -310,14 +324,35 @@ def step(
         backup_input = (prompt, copy.deepcopy(user_payload))
     relation_offer = None
     owner_ticket = None
+    personal_offer = None
+    observations = None
     if scheduled_room and not letter and not use_standby:
+        if recall_context is not None:
+            # Archive errors cannot cancel an ordinary turn or force a second model call.
+            try:
+                recall.prepare(base_dir, user_payload, recall_context.get("search"),
+                               initiative_history, now_iso, is_isolated)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                user_payload["recent_room_facts"]["recall"] = {"mode": "unavailable", "event_ids": []}
+            prompt += recall.PROMPT
         request_ticket = art_request.prepare(base_dir, room_state, request_view, user_payload)
         if request_ticket:
             prompt += art_request.PROMPT
         if art_request.social_allowed(base_dir, room_state):
             if daily_context.enrich(initiative_ticket, user_payload, room_state, initiative_history, is_isolated):
                 prompt += daily_context.PROMPT
+                from studio import idea_steps
+                try:
+                    observations = idea_steps.prepare(initiative_ticket, user_payload, initiative_history, room_state)
+                except initiative.ERRORS:
+                    observations = None
+                if observations is not None:
+                    prompt += idea_steps.PROMPT
             relation_offer = initiative.connections(initiative_ticket, user_payload)
+            personal_offer = initiative.personal(initiative_ticket, user_payload, initiative_history)
+            if personal_offer is not None:
+                needs.offer_interests(ticket, user_payload)
+                prompt += initiative.preferences.PROMPT
             if relation_offer is not None:
                 prompt += initiative.RELATION_PROMPT
             if (isinstance(company_view, dict) and company_view.get("state") in ("waiting","joined")
@@ -414,7 +449,8 @@ def step(
         return degraded
 
     # This private side field is not a tool call, an audience message or a history entry.
-    plan = dict(plan)
+    plan = kitchen.resolve_meal(dict(plan), user_payload.get("kitchen", {}).get("meal_options", []))
+    recall_choice = plan.pop("recall", None)
     hand_reply = plan.pop("hand_reply", None)
     spot_reply = plan.pop("spot_reply", None)
     card_choice = plan.pop("postcard", None)
@@ -482,6 +518,12 @@ def step(
         shared_items=(user_payload.get("facilities",{}).get("shared_items")
                       if action=="code_workspace" and plan.get("read_shared_items") is True else None),
         facility_rev=user_payload.get("facilities",{}).get("rev"),
+        observations=(observations if action=="code_workspace" and not use_standby
+                      and plan.get("read_observations") is True and screen_choice is None else None),
+        facility_view={k:user_payload["facilities"].get(k,[]) for k in ("fixtures","linen_actions")}
+                      if "facilities" in user_payload and action=="daily_activity" else None,
+        surfaces=(user_payload.get("surface_view") if action == "code_workspace"
+                  and plan.get("read_surfaces") is True else None),
         desktop_entry=desktop_entry if action == "world_expand" and plan.get("op") in ("desktop_visit","desktop_return","desktop_activity") else None,
         kitchen_pid=kitchen_auth.get("room_pid"), canvas_versions=canvas_versions, meal_sources=meal_sources,
         kitchen_stock=(kitchen.stock_snapshot(kitchen_view) if kitchen_auth and action == "code_workspace"
@@ -551,7 +593,9 @@ def step(
     except ValueError:
         now_dt = datetime.datetime.now()
     sleep_schedule.acknowledge_wake(base_dir)
-    if action in ("rest", "do_nothing", "keep_current") and outcome.get("ok"):
+    bed_use = (action == "daily_activity" and outcome.get("item_type") == "bed"
+               and outcome.get("interaction_mode") == "sleep" and outcome.get("execution_status") == "accepted")
+    if (bed_use or action in ("rest", "do_nothing", "keep_current")) and outcome.get("ok"):
         if "arrival_layout_version" in outcome:
             # Crossing the threshold was part of her decision to rest. Never
             # mistake it for a new change that should wake her immediately.
@@ -637,6 +681,11 @@ def step(
         "goal_id": goal_id,
         "project_id": explicit_pid,
     }
+    if (not use_standby and "recall" in user_payload.get("recent_room_facts", {})
+            and not (letter or idea or private_page or private_supplies or screen_choice is not None
+                     or outcome.get("private_period") or home_life.private_activity(outcome)
+                     or home_life.private_activity(plan))):
+        references["recall"] = recall.receipt(user_payload, recall_choice)
     record = {
         "timestamp": now_iso,
         "decision_id": decision_id,
@@ -672,7 +721,8 @@ def step(
     if not (letter or idea or private_page or private_supplies or screen_choice is not None):
         if use_standby or (isinstance(need_choice, dict) and "participate" in need_choice):
             relation_offer = None
-        initiative.finish(base_dir, initiative_ticket, thread_change, record, offered=relation_offer)
+        initiative.finish(base_dir, initiative_ticket, thread_change, record, offered=relation_offer,
+                          personal_offer=None if use_standby else personal_offer)
         owner_goal.finish(base_dir, owner_ticket, goal_reply, record)
         art_request.finish(http_fn, kitchen_auth, request_ticket, request_choice, record)
         work_share.finish(http_fn, kitchen_auth, share_ticket, share_choice, record)

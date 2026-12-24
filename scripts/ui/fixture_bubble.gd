@@ -3,6 +3,8 @@ extends Control
 const Icons := preload("bubble_icons.gd")
 const Study := preload("../integrations/study_folders.gd")
 const Goods := preload("../integrations/soft_goods.gd")
+const Still := preload("../integrations/still_life.gd")
+var pocket_page:=0
 const Controls := preload("../integrations/furniture_controls.gd")
 const Garden := preload("../integrations/garden.gd")
 const INK := Color("#214859")
@@ -249,6 +251,8 @@ func _refresh(result:="")->void:
 	if kind=="paint_bench":
 		detail="试色灯  ·  "+NAMES[tone]+"  ·  不改画布"
 	if actions.is_empty():actions.append(["light","换色" if kind=="paint_bench" or is_instance_valid(light) else "打光"])
+	if (kind in Still.TYPES or kind=="custom") and objects.available() and actions.size()<2:
+		if objects.fixtures().get(uid,{}).has("surface"):actions.append(["pocket","摆小物"])
 	actions.append(["open",ITEMS[kind][2]])
 	if kind!="linen_rack" and room!="bathroom" and item.has("interact_cell") and actions.size()<3 and not home.spot.furniture.active():
 		actions.append(["visit","走过去"])
@@ -281,6 +285,20 @@ func act(op:String)->void:
 	var ok:=false
 	var msg:=""
 	match op:
+		"pocket","pocket_next","pocket_do","pocket_pack":
+			if not objects.available() or objects._state.rev!=rev:
+				_refresh("桌面有变化，请重新选")
+				return
+			if op=="pocket":pocket_page=0
+			if op=="pocket_next":pocket_page=(pocket_page+1)%Still.NAMES.size()
+			if op in ["pocket_do","pocket_pack"]:
+				var selected:Dictionary=order.duplicate(true)
+				if op=="pocket_pack":selected.op="pack_keepsake"
+				if not objects.guest_keepsake(uid,rev,selected):
+					_refresh("正在使用或位置有变")
+					return
+			_pocket()
+			return
 		"visit":
 			var cfg:=item
 			close()
@@ -403,6 +421,18 @@ func sync(main)->void:
 	var x:=clampf(point.x-extent.x*.5,10,maxf(10,edge-extent.x))
 	var y:=point.y-extent.y-52
 	if y<24:y=point.y+46
+	# Keep the monitor and hands visible. Use the side away from the
+	# character when space permits, including after orbiting the camera.
+	if kind=="computer" and home.spot.furniture.active() and home.character._interact_item_id==item.id:
+		var camera:Camera3D=home._camera
+		var gap:=maxf(54.,point.distance_to(camera.unproject_position(anchor+camera.global_basis.x*.84)))
+		var left:=point.x-gap-extent.x
+		var right:=point.x+gap
+		var prefer_right:=camera.unproject_position(home.character.global_position).x<=point.x
+		if right+extent.x<=edge and (prefer_right or left<10):x=right
+		elif left>=10:x=left
+		else:x=10. if point.x>edge*.5 else maxf(10,edge-extent.x)
+		y=point.y-extent.y*.5
 	position=Vector2(x,clampf(y,12,maxf(12,bottom-extent.y))).round()
 	if home.spot_card.visible and home.spot_card.get_global_rect().intersects(get_global_rect()):
 		position.x=maxf(8,home.spot_card.position.x-extent.x-10)
@@ -454,3 +484,38 @@ func _draw()->void:
 		chip.bg_color=TEAL if i==0 else Color("#e2f1ec")
 		draw_style_box(chip,rect)
 		draw_string(font,rect.position+Vector2(0,25),actions[i][1],HORIZONTAL_ALIGNMENT_CENTER,rect.size.x,17,Color.WHITE if i==0 else TEAL)
+
+
+
+func _pocket()->void:
+	var objects=home.objects
+	var places:Dictionary=objects.fixtures()
+	var data=objects._state.get("keepsakes",{})
+	if not Still.valid(data) or not places.get(uid,{}).has("surface"):
+		close()
+		return
+	rev=int(objects._state.rev)
+	born=Time.get_ticks_msec()
+	var id:String=Still.NAMES.keys()[pocket_page]
+	var row:Dictionary=data.get(Still.PLAYER+id,Still.start(id))
+	var slots:Array=Still.view(objects._state,places).free[uid]
+	title="我的"+Still.NAMES[id]
+	icon=Still.ICONS[id]
+	detail=Still.label(id,int(row.level))
+	order={"object_id":id}
+	actions=[["pocket_next","下一件"]]
+	if row.at==uid:
+		order.op="use_keepsake"
+		if id!="tin" or row.level>0:actions.push_front(["pocket_do",Still.action(id,int(row.level))])
+		actions.append(["pocket_pack","收起来"])
+	elif row.at=="":
+		if slots.is_empty():detail+=" · 桌面已满"
+		else:
+			order.op="place_keepsake"
+			order.slot=slots[0]
+			actions.push_front(["pocket_do","摆在这里"])
+	elif places.get(row.at,{}).has("surface"):
+		detail+=" · 在"+str(places[row.at].name).left(8)
+	else:
+		actions.append(["pocket_pack","找回"])
+	queue_redraw()

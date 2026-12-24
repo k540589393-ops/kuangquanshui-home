@@ -20,7 +20,7 @@ HOUSEHOLD = {
 _MODES = {
     "photo_wall": ("inspect_low", "check_mail"),
     "sunny_cat": ("watch_cat", "pet_cat", "cat_play", "cat_feed"),
-    "lounge_sofa": ("inspect_low", "lounge_sit", "tea_sip"),
+    "lounge_sofa": ("inspect_low", "lounge_sit", "tea_sip", "water_sip"),
     "computer": ("computer_observe", "computer_type", "computer_mouse"),
     "diary": ("diary_read", "diary_write"),
     "bookshelf": ("read",),
@@ -113,3 +113,18 @@ def overview(base: Path, observed_room: str, observed_grid: list | None) -> dict
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         info["navigation_error"] = "room_layout_unavailable"
     return info
+
+
+def rest_options(world: dict) -> dict:
+    """Show both locations, never derive consent to travel from duration."""
+    options = {"here":{"action":"rest", "in_place":True}, "beds":[]}
+    if world.get("navigation_error"):
+        return options
+    for room in world.get("rooms", []):
+        if room.get("reachable") is not True or not room.get("room_id"):
+            continue
+        for item in room.get("items", []):
+            if (item.get("type") == "bed" and item.get("reachable") is True and item.get("id")
+                    and "sleep" in item.get("interaction_modes", [])):
+                options["beds"].append(dict(action="rest", room_id=room["room_id"], item_id=item["id"]))
+    return options

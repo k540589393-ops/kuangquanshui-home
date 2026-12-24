@@ -180,7 +180,7 @@ func pose(a, delta: float, travelled: float, yaw_delta: float) -> void:
 			_shins[i] = 0.0
 			_ankles[i] = Quaternion.IDENTITY
 			var hip: Node3D = a._left_leg if i==0 else a._right_leg
-			if a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a.painting_low or a._current_pose in ["lounge_sit","tea_sip"]:
+			if a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a.painting_low or a._current_pose in ["lounge_sit","tea_sip","water_sip"]:
 				var fold := clampf(-hip.rotation.x,0,1.14)
 				_shins[i] = fold*0.88
 				_ankles[i] = Quaternion(Vector3.RIGHT,fold*0.12)
@@ -212,10 +212,10 @@ func pose(a, delta: float, travelled: float, yaw_delta: float) -> void:
 func _bell_pose(a, free: bool) -> void:
 	var low := clampf(-a._body_root.position.y,0.0,0.39)
 	var tuck := clampf((low-0.035)/0.32,0.0,1.0)
-	var seat: bool = a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a._current_pose in ["lounge_sit","tea_sip"]
+	var seat: bool = a._reading_seat or a.bed_motion.bound() or a.facility_op=="bath_soak" or a._current_pose in ["lounge_sit","tea_sip","water_sip"]
 	var focus: bool = not free and a._current_pose in ["cook","plate_food","split_food","wash_hands",
 		"wash_food","paint","eat","computer_type","computer_mouse","work","pet_cat",
-		"cat_play","cat_feed","inspect_low","tea_sip"]
+		"cat_play","cat_feed","inspect_low","tea_sip","water_sip"]
 	var chest := Basis.from_euler(_bodice)
 	# A deep reach was authored for a short fringe. Lift the upper body and
 	# draw it back over the knees, leaving the wrist on the original target.
@@ -261,11 +261,12 @@ func _bell_pose(a, free: bool) -> void:
 			# An unused arm hangs down alongside the apron.
 			var no_desk: bool = a._interact_room == null and a._current_pose in ["work","computer_type","computer_mouse"]
 			var one_hand: bool = a._current_pose in ["paint","pet_cat","cat_play","cat_feed","computer_mouse"]
-			if not focus or no_desk or (i == 0 and one_hand):
+			var acting_hand: int = a.mouse_hand if a.desk_contact and a._current_pose=="computer_mouse" else 1
+			if not focus or no_desk or (i != acting_hand and one_hand):
 				arm.position = shoulder
 				shift = Vector3.ZERO
 		var wrist:=Vector3.ZERO
-		if focus and not a.tool_step.is_empty() and (a._current_pose=="computer_type" or (i==1 and a._current_pose=="computer_mouse")):
+		if focus and a.desk_contact and (a._current_pose=="computer_type" or (i==a.mouse_hand and a._current_pose=="computer_mouse")):
 			var weight:=smoothstep(.12,.75,a._anim_time-a._counter_started)
 			wrist=(arm.to_local(a.tool_targets[i])-Vector3(side*.025,-.259,0)).limit_length(.26)*weight
 		elif focus and a._current_pose=="inspect_low" and is_instance_valid(a.fitting):

@@ -182,6 +182,11 @@ func _signature() -> String:
 	return str(objects._state.rev)+str(objects.quiet())+str(objects.fixtures())+str(objects.visible_items())+str(objects.gift_view(_uid))
 
 
+func show_parcel(uid:String) -> void:
+	if visible and _uid==uid and _gifts.visible and not _parcels:
+		_toggle_gifts()
+
+
 func _toggle_gifts() -> void:
 	_parcels=not _parcels
 	_draft.clear()
@@ -238,6 +243,7 @@ func _render_gifts() -> void:
 		var line: String=("她送的" if r.direction=="outgoing" else "你送的")+" · "+{"accepted":"已收下","declined":"已婉拒","withdrawn":"已撤回"}[r.state]
 		if r.state=="accepted":
 			line+="  "+r.kind
+			if r.has("shared_material"): line+="  · 用你送的"+r.shared_material+"做的"
 			if not r.note.is_empty(): line+="  「"+r.note+"」"
 		lines.append(line)
 	_results.text="\n\n".join(lines)

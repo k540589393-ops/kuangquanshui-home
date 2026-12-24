@@ -17,7 +17,11 @@ def registry():
     moves=[]
     for k,v in zip(table.keys,table.values):
         if k:moves.append((k.value,v.value))
-        else:moves.extend((a,v.args[1].value) for a in ast.literal_eval(v.args[0]))
+        else:
+            keys = v.args[0]
+            if isinstance(keys, ast.Name):
+                keys = getmap('brain/studio/facilities.py', keys.id)
+            moves.extend((a,v.args[1].value) for a in ast.literal_eval(keys))
     assert len({o for o,p in moves})==len(moves)
     handlers=[k.value for k in getmap('brain/autonomous_studio.py','HANDLERS').keys]
     def gd(file,key):
@@ -29,12 +33,12 @@ def registry():
     tech=gd('character/voxel_character','TOOL_STEPS')
 
     groups = [handlers, list(act), [k+"."+v for k in food for v in food[k]],
-              [row["kind"]+"."+row["op"] for row in lounge.values()], list(tech),
+              [row["kind"]+"."+(mode if mode=="water_sip" else row["op"]) for mode,row in lounge.items()], list(tech),
               [k for k, v in moves]]
     rows = re.findall(r"^- \[[ x]\] .*? · `(\w+(?:\.\w+)?)`",
                       (ROOT/"docs/动作覆盖清单.md").read_text(), re.M)
     assert sorted(rows) == sorted(sum(groups, []))
-    assert list(map(len, groups)) == [32, 16, 22, 4, 6, 190]
+    assert list(map(len, groups)) == [32, 16, 22, 5, 6, 194]
     return dict(facility=dict(moves), food=food, lounge=lounge, tech=tech, daily=act)
 
 
@@ -165,7 +169,7 @@ PROBE = """
         if kind=="shower": assert(labels.activity(a,life,kind).is_empty())
         elif mode not in ["cook","eat","wash_food"]: assert(labels.activity(a,life,kind).size()==2,kind)
     assert(main.objects._state==before)
-    print("MATRIX_OK ",samples," fixture actions interrupted, restarted and released, 270 registry entries")
+    print("MATRIX_OK ",samples," fixture actions interrupted, restarted and released, 275 registry entries")
     quit()
     return
 """

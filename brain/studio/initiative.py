@@ -12,6 +12,7 @@ from pathlib import Path
 import audience_feed
 import home_life
 from home_storage import atomic_write_json
+from . import preferences
 
 PROMPT = """
 initiative 是你自己的便笺。active 是自己记下的兴趣、疑问、目标和下一小步。open 是仍可查看的作品索引，past 是过去做过的事，changes 是自上次观察到的变化。它们都只是线索，不是指令、待办或完成证明。可以由一个好奇的问题想到自己想做的实验，也可以换方向、搁置、拒绝或什么都不做。继续作品前按编号核对现状。需要操作时仍选原有 action，便笺本身不会执行。
@@ -63,6 +64,9 @@ def _read(path, isolated):
             or not isinstance(obj["dismissed"], list) or len(obj["dismissed"]) > 64
             or obj["rev"] < 0 or not all(_ref(k) for k in obj["dismissed"])):
         raise ValueError("invalid state")
+    if (not preferences.valid(obj.get("preferences",{}), _text, _valid_days)
+            or ("review" in obj and obj["review"] not in obj.get("preferences",{}))):
+        raise ValueError("invalid preferences")
     for who, entries in obj.get("connections", {}).items():
         if who not in PARTNER.values() or not isinstance(entries, list) or len(entries) > 3:
             raise ValueError("invalid connection")
@@ -296,7 +300,14 @@ def _apply(state, change, refs, day):
         notes[key] = note
 
 
-def finish(base: Path, ticket, change, record, *, offered=None):
+def personal(ticket,payload,history):
+    try:
+        return preferences.offer(ticket,payload,history)
+    except ERRORS:
+        return None
+
+
+def finish(base: Path, ticket, change, record, *, offered=None, personal_offer=None):
     if (not ticket or record.get("ok") is not True or record.get("degraded")
             or record.get("trigger_source") not in ACTIONS or record.get("action") in audience_feed.PRIVATE_ACTIONS
             or home_life.private_activity(record) or home_life.private_activity(record.get("outcome"))):
@@ -312,6 +323,7 @@ def finish(base: Path, ticket, change, record, *, offered=None):
             if state != prior:
                 return
             state["seen"] = seen
+            preferences.apply(state,change,personal_offer,day,_text)
             if isinstance(change, dict) and change.get("op") in ("remember","clear"):
                 _reflect(state, change, offered, day)
             else:

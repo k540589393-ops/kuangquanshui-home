@@ -7,6 +7,8 @@ import json
 import math
 from collections import deque
 
+from . import need_details as detail
+
 RATES = {"satiety": 8, "energy": 5, "cleanliness": 2}
 # Hand washing deliberately leaves the whole-body meter alone.
 FIXTURES = {"dining_table": ("eat", "satiety", 40),
@@ -36,6 +38,8 @@ def available(overview):
                 if item.get("reachable") is True:
                     if item.get("type") == "dining_table":
                         usable.add("satiety")
+                    if item.get("type") == "lounge_sofa":
+                        usable.add("water")
                     if item.get("type") == "shower":
                         usable.add("cleanliness")
     return sorted(usable)
@@ -49,7 +53,9 @@ def clock(live):
         return None
     if raw["rest_s"] > raw["online_s"]:
         return None
-    return {k: raw[k] for k in ("session", "online_s", "rest_s", "room_visit")}
+    out = {k: raw[k] for k in ("session", "online_s", "rest_s", "room_visit")}
+    out.update({k:raw[k] for k in detail.COUNTERS if number(raw.get(k)) and raw[k] >= 0})
+    return out
 
 
 def advance(state, live, when, usable, mode):
@@ -72,14 +78,16 @@ def advance(state, live, when, usable, mode):
         return
     awake = max(0, total - rest) if mode == prev["mode"] == "active" else 0
     state["active_s"] += awake
+    bed, moving, focus = detail.elapsed(state, prev, now, awake, min(rest, total))
     for key in state["enabled"]:
         if key not in RATES:
             continue
         value = state["values"][key]
         if key in usable and key in prev["usable"]:
-            value -= state["rates"][key] * awake / 3600
+            extra = {"satiety": moving*.4, "energy": moving + focus*.5, "cleanliness": moving*2}
+            value -= state["rates"][key] * (awake + extra[key]) / 3600
         if key == "energy":
-            value += 12 * min(rest, total) / 3600
+            value += (12 * min(rest, total) + 2 * bed) / 3600
         state["values"][key] = bounded(value)
 
 
@@ -98,9 +106,16 @@ def remember_use(state, record):
         return
     outcome = record["outcome"]
     kind = outcome.get("item_type")
-    if kind not in FIXTURES:
+    op = outcome.get("facility_op")
+    mode = outcome.get("interaction_mode")
+    if detail.enabled(state) and kind == "lounge_sofa" and mode in ("water_sip","tea_sip"):
+        action, key = mode, "satiety"
+    elif detail.enabled(state) and mode == "inspect_low" and op in ("wear_look","bath_soak","tidy_keepsake","use_keepsake"):
+        action, key = mode, "satiety" if op == "use_keepsake" else "cleanliness"
+    elif kind in FIXTURES and not op:
+        action, key, _ = FIXTURES[kind]
+    else:
         return
-    action, key, _ = FIXTURES[kind]
     receipt = outcome.get("room_receipt") or {}
     did, obj, rid = record["decision_id"], record["target_item"], outcome.get("room_id")
     target = receipt.get("target_interact_cell")
@@ -110,12 +125,13 @@ def remember_use(state, record):
             or receipt.get("decision_id") != did
             or receipt.get("item_id") != obj or receipt.get("active_room_id") != rid):
         return
-    if (kind=="dining_table" and state.get("policy",{}).get("mode")=="living"
+    if (kind=="dining_table" and not op and state.get("policy",{}).get("mode")=="living"
             and receipt.get("meal_managed") is not True):
         return
     state["pending"][did] = dict(room_id=rid, object_id=obj, item=kind, target=target,
                                 requested=action, actual=action, since=record["timestamp"])
-    if kind == "dining_table" and receipt.get("meal_managed") is True:
+    state["pending"][did].update(channel=key, operation=op)
+    if kind == "dining_table" and not op and receipt.get("meal_managed") is True:
         state["pending"][did]["meal_managed"] = True
 
 
@@ -172,6 +188,14 @@ def _meal_outbox(base, pending, isolated):
             yield event
 
 
+def credit(state, key, amount, kind, ended):
+    before = state["values"][key]
+    state["values"][key] = bounded(before + amount)
+    if state.get("policy", {}).get("mode") == "living":
+        state.setdefault("recent", {})[kind] = dict(
+            at=ended, channel=key, gain=round(state["values"][key] - before, 1), portion=amount)
+
+
 def settle_taps(state, base, now):
     """Keep local meals separate from autonomous events and their armed decisions."""
     if "satiety" not in state.get("enabled", ()) or not state.get("since", {}).get("satiety"):
@@ -194,7 +218,8 @@ def settle_taps(state, base, now):
                 continue
         except (TypeError, ValueError, KeyError):
             continue
-        state["values"]["satiety"] = bounded(state["values"]["satiety"] + amount)
+        credit(state, "satiety", amount, "eat", ev["ended"])
+        detail.record(state, "satiety", "eat", ev)
         state["tap_settled"] = (state.get("tap_settled", []) + [key])[-128:]
         changed = True
     return changed
@@ -253,14 +278,29 @@ def settle(state, base, now):
                 or not _cell(ev.get("landed")) or ev["landed"] != match["target"]
                 or ev["target"] != match["target"]):
             continue
-        _, key, amount = FIXTURES[match["item"]]
+        kind = match["actual"]
+        if match.get("operation"):
+            if ev.get("facility_op") != match["operation"]:
+                continue
+            kind = match["operation"]
+            if kind == "use_keepsake":
+                if ev.get("consumed") not in ("cup_sip", "cookie"):
+                    continue
+                kind = ev["consumed"]
+            key = match["channel"]
+            amount = {"bath_soak": 35, "cookie": 5}.get(kind, 0)
+        elif kind in ("tea_sip", "water_sip"):
+            key, amount = "satiety", 0
+        else:
+            _, key, amount = FIXTURES[match["item"]]
         if key == "satiety" and match.get("meal_managed"):
             amount = ev.get("meal_satiety")
             if not number(amount) or amount not in (10, 20, 40):
                 continue
         if key in state["enabled"]:
-            state["values"][key] = bounded(state["values"][key] + amount)
-            if key == "cleanliness":
+            credit(state, key, amount, kind, ev["ended"])
+            detail.record(state, key, kind, ev)
+            if kind in ("wash_hands", "shower", "bath_soak"):
                 state["last_hand_wash"] = ev["ended"]
             state["settled"] = (state["settled"] + [eid])[-256:]
     # Keep the bounded set of armed meals available during an interrupted save.
