@@ -49,6 +49,8 @@ static func activity(actor, life, kind: String) -> Array:
 		var step:Array=actor.TOOL_STEPS[actor.tool_step]
 		if pose==step[0]: return ["book" if actor.tool_step=="inspect" else "code",step[1]]
 	if live and pose in ["paint","paint_inspect"] and life._active_requested_action in ["paint_strokes","paint_inspect"]:
+		if pose=="paint" and actor.paint_step=="wide": return ["paint","横幅起稿"]
+		if pose=="paint" and actor.paint_step=="tall": return ["paint","竖幅起稿"]
 		if actor.paint_step=="pause": return ["paint","暂存画稿"]
 		if actor.paint_step=="continue": return ["paint","接着画"]
 		if actor.paint_step=="idea": return ["paint","另起题材"]

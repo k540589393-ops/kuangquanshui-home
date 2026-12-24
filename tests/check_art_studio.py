@@ -244,7 +244,11 @@ def check(root):
         completed(choose(True,action="paint_canvas",mode="complete",artwork_id="koi"),"paint_inspect")
         assert json.loads(original.read_bytes())["status"]=="completed"
         saved = original.read_bytes()
-        completed(choose(True,action="paint_canvas",mode="new",operations=ops[:1]),"paint_strokes")
+        completed(choose(True,action="paint_canvas",mode="new",width=192,height=80,
+                         operations=[dict(ops[0],end=[191,79])]),"paint_strokes")
+        wide = canvas_studio.read_canvas("",data_dir=data)
+        assert wide["width"]==192 and wide["height"]==80 and wide["pixels"][79][191]=="#EA8C22"
+        assert http("POST","/update_canvas",{"pixel_grid":wide["pixels"],"progress":1})["ok"]
         assert saved==original.read_bytes()
         assert canvas_studio.read_canvas("",data_dir=data)["artwork_id"]!="koi"
         assert choose(True,action="keep_current",art_request={"op":"close"})["ok"]

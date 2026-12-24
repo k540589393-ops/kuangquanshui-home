@@ -506,7 +506,7 @@ static func _build_easel(item_data: Dictionary, state: Dictionary, style: Dictio
 	easel.add_child(card)
 	# One unlit print preserves the author's colors independently of furniture dyes.
 	var studio := preload("res://scripts/voxel/canvas_surface.gd")
-	if custom_pixels is Array and custom_pixels.size() == studio.CANVAS and studio.valid_grid(custom_pixels):
+	if custom_pixels is Array and custom_pixels.size() != 8 and studio.valid_grid(custom_pixels):
 		studio.mount(easel,custom_pixels,progress)
 	if visual_style == "upgraded":
 		# The frame and storage tray are behind the existing, artwork.

@@ -32,10 +32,10 @@ static func picture(encoded:String) -> Image:
 
 
 static func _image(grid:Array, ink:Dictionary={}) -> Image:
-	var img:=Image.create(grid.size(),grid.size(),false,Image.FORMAT_RGBA8)
+	var img:=Image.create(grid[0].size(),grid.size(),false,Image.FORMAT_RGBA8)
 	img.fill(Color.TRANSPARENT)
 	for y in grid.size():
-		for x in grid.size():
+		for x in grid[0].size():
 			var c:String=grid[y][x].to_upper()
 			if not c.is_empty(): img.set_pixel(x,y,Color(ink.get(c,c)))
 	return img
@@ -243,11 +243,12 @@ static func _mount(wrapper:Node3D,frames:Array,rev:int,offset:Vector3) -> void:
 		var f:Dictionary=frames[i]
 		var img:=picture(f.png)
 		if img==null: continue
-		img.resize(128,128,Image.INTERPOLATE_NEAREST)
+		var factor:=128./maxi(img.get_width(),img.get_height())
+		img.resize(maxi(1,roundi(img.get_width()*factor)),maxi(1,roundi(img.get_height()*factor)),Image.INTERPOLATE_NEAREST)
 		var mat:=Image.create(152,152,false,Image.FORMAT_RGBA8)
 		mat.fill(Color(RIMS[f.rim]))
 		mat.fill_rect(Rect2i(5,5,142,142),Color("#FFFCF5"))
-		mat.blend_rect(img,Rect2i(0,0,128,128),Vector2i(12,12))
+		mat.blend_rect(img,Rect2i(Vector2i.ZERO,img.get_size()),(Vector2i(152,152)-img.get_size())/2)
 		var art:=Sprite3D.new()
 		art.texture=ImageTexture.create_from_image(mat)
 		art.pixel_size=0.70/152.0

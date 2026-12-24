@@ -798,11 +798,13 @@ def emit_tool_start(
 
 
 def _sanitize_canvas_pixels(pixels) -> list[list[str]]:
-    if not isinstance(pixels, list) or len(pixels) not in (8, 128):
+    if not isinstance(pixels, list) or not pixels or not isinstance(pixels[0], list):
+        return []
+    if not (len(pixels) == len(pixels[0]) == 8 or 16 <= len(pixels) <= 256 and 16 <= len(pixels[0]) <= 256):
         return []
     out: list[list[str]] = []
     for row in pixels:
-        if not isinstance(row, list) or len(row) != len(pixels):
+        if not isinstance(row, list) or len(row) != len(pixels[0]):
             return []
         clean_row = []
         for cell in row:

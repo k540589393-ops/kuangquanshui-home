@@ -38,16 +38,16 @@ static func _copy(next:Dictionary,data:Dictionary,uid:String,o:Dictionary,ref:Di
 		if doc.is_empty() or original.is_empty() or Art._inks(original.pixels).is_empty(): return false
 		if not copy.is_empty() and o.get("token")!=copy.token: return false
 		data.copies[uid]={"token":Art._id(),"source":ref,"document":doc,"edited":false,
-			"png":Art._png(Art._image(original.pixels)),"width":original.pixels.size()}
+			"png":Art._png(Art._image(original.pixels)),"width":original.pixels[0].size(),"height":original.pixels.size()}
 		return true
 	if copy.is_empty() or copy.token!=o.get("token") or _saved(copy.source).is_empty(): return false
 	if _source(next,copy.document)!=copy.document: return false
 	var rect=o.get("region")
 	if not rect is Array or rect.size()!=4: return false
 	for n in rect:
-		if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>copy.width or int(n)!=n: return false
+		if typeof(n) not in [TYPE_INT,TYPE_FLOAT] or n<0 or n>maxi(copy.width,copy.get("height",copy.width)) or int(n)!=n: return false
 	var area:=Rect2i(rect[0],rect[1],rect[2],rect[3])
-	if not area.has_area() or area.end.x>copy.width or area.end.y>copy.width: return false
+	if not area.has_area() or area.end.x>copy.width or area.end.y>copy.get("height",copy.width): return false
 	var img:=Art.picture(copy.png)
 	if img==null or img.get_region(area).is_invisible(): return false
 	img.fill_rect(area,Color.TRANSPARENT)

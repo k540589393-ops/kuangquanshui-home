@@ -120,7 +120,8 @@ func _turn(by:int) -> void:
 
 
 func _rect(i:int) -> Rect2:
-	return Rect2(140,92,336,336) if textures.size()==1 else Rect2(43+274*i,128,252,252)
+	var box:=Rect2(140,92,336,336) if textures.size()==1 else Rect2(43+274*i,128,252,252)
+	return preload("res://scripts/voxel/canvas_surface.gd").fit(box,textures[i])
 
 
 func _gui_input(event:InputEvent) -> void:
@@ -141,9 +142,12 @@ func _send() -> void:
 	if textures.is_empty() or spot.x<0 or note.text.strip_edges().is_empty():
 		hint="请先选画上的位置，并写下留言"
 	elif panel.objects.mark_art(uid,view.rev,view.frames[index].id,spot,note.text):
-		var old:=index
+		var old:String=view.frames[index].id
 		refresh()
-		_select(old)
+		if not visible: return
+		var matched:int=view.frames.find_custom(func(f):return f.id==old)
+		if matched<0: return
+		_select(matched)
 		hint="已留在这一版画上"
 	else:
 		hint="未保存，展品可能已变更或留言已满"

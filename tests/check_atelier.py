@@ -63,9 +63,9 @@ def check(root):
         assert(main.character._held_picture.texture==null)
         main._sync_desktop_toolbar()
         var side = main.life_sidebar
-        assert(side._sharing)
-        var y = 63 if side._folded else side.size.y-72
-        assert(side.activate(side.get_global_transform()*Vector2(210,y)))
+        var sharing = side._letters.find("她的分享")
+        assert(sharing >= 0)
+        assert(side.activate(side.get_global_transform()*side._letter_rect(sharing).get_center()))
         var shared = main.art_panel.share
         assert(main.art_panel.visible and shared.visible and shared.pictures.size()==2)
         assert(main.http_bridge._handle_capture_preview({}).get("error")=="private_overlay")

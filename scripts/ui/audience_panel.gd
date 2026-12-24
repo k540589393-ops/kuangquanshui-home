@@ -558,7 +558,7 @@ func _draw() -> void:
 		_text_at(_font, bl_rect.position + Vector2(_s(18), _s(46)), str(proc.get("summary", "")).left(36), 13, INK)
 		if pkind == "canvas" and preload("res://scripts/voxel/canvas_surface.gd").valid_grid(proc.get("pixels")):
 			var art := preload("res://scripts/voxel/canvas_surface.gd").texture(proc.pixels)
-			draw_texture_rect(art,Rect2(bl_rect.position+Vector2(_s(18),_s(58)),Vector2.ONE*_s(80)),false)
+			draw_texture_rect(art,preload("res://scripts/voxel/canvas_surface.gd").fit(Rect2(bl_rect.position+Vector2(_s(18),_s(58)),Vector2.ONE*_s(80)),art),false)
 		elif is_code_view:
 			var code_box := Rect2(bl_rect.position.x + _s(14), bl_rect.position.y + _s(56), bw - _s(28), bh - _s(70))
 			draw_rect(code_box, Color("#162c38"))

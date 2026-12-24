@@ -298,6 +298,8 @@ def _apply(state, change, refs, day):
             _revisit(note, day)
     if any(k in note for k in FIELDS) or note.get("steps"):
         notes[key] = note
+    elif key in notes:
+        del notes[key]
 
 
 def personal(ticket,payload,history):

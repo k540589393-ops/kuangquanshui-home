@@ -316,7 +316,8 @@ def paint_canvas(ctx: ActionContext, plan: dict) -> ActionResult:
         if mode == "new":
             if not aid:
                 aid = f"art_{datetime.datetime.now():%Y%m%d_%H%M%S_%f}"
-            c_res = canvas_studio.create_canvas(aid, title, data_dir=ctx.base_dir, sync_room=sync_flag, operations=ops, meal=meal, tool=tool, source=source)
+            c_res = canvas_studio.create_canvas(aid, title, data_dir=ctx.base_dir, sync_room=sync_flag, operations=ops, meal=meal, tool=tool, source=source,
+                width=plan.get("width", canvas_studio.SIZE), height=plan.get("height", canvas_studio.SIZE))
             if c_res.get("ok"):
                 aid = c_res.get("artwork_id") or c_res["canvas"]["artwork_id"]
                 c_res.pop("canvas", None)
@@ -343,11 +344,11 @@ def paint_canvas(ctx: ActionContext, plan: dict) -> ActionResult:
 
         path = c_res.pop("brush_path", [])
         work_id = aid
-        if c_res.get("ok") and not easel:
+        if c_res.get("ok") and (not easel or c_res.get("room_sync",{}).get("ok") is False):
             return ActionResult({
                 "action": "paint_canvas", "mode": mode, "artwork_id": aid, "ok": True,
                 "execution_status": "canvas_saved", "canvas_receipt": c_res,
-                "room_receipt": {"skipped": True, "reason": "easel_not_in_current_room"},
+                "room_receipt": {"skipped": True, "reason": "easel_not_in_current_room" if not easel else "display_sync_failed"},
             }, work_id=aid)
         if c_res.get("ok"):
             target_item = easel
@@ -362,6 +363,9 @@ def paint_canvas(ctx: ActionContext, plan: dict) -> ActionResult:
             imode = "paint_strokes" if path else "paint_inspect"
             cells = [pt[:2] for pt in path] if len({pt[2] for pt in path}) == 1 else path
             extra = {"stroke_cells": cells, "stroke_color": path[0][2]} if path else None
+            if mode == "new" and c_res.get("width") != c_res.get("height"):
+                extra = extra or {}
+                extra["paint_step"] = "wide" if c_res["width"] > c_res["height"] else "tall"
             if c_res.get("continued") or c_res.get("meal_sketch"):
                 extra["paint_step"] = "continue" if c_res.get("continued") else "meal"
             elif source:
@@ -375,8 +379,8 @@ def paint_canvas(ctx: ActionContext, plan: dict) -> ActionResult:
                 "action": "paint_canvas",
                 "mode": mode,
                 "artwork_id": aid,
-                "ok": ok_mv,
-                "execution_status": "accepted" if ok_mv else "failed",
+                "ok": True,
+                "execution_status": "accepted" if ok_mv else "canvas_saved",
                 "canvas_receipt": c_res,
                 "room_receipt": mv_res,
             }
@@ -390,6 +394,10 @@ def paint_canvas(ctx: ActionContext, plan: dict) -> ActionResult:
                 "canvas_receipt": c_res,
             }
     except Exception as exc:
+        if work_id and c_res.get("ok"):
+            return ActionResult({"action":"paint_canvas", "mode":mode, "artwork_id":aid,
+                "ok":True, "execution_status":"canvas_saved", "canvas_receipt":c_res,
+                "room_receipt":{"ok":False, "error":type(exc).__name__}}, work_id=aid)
         outcome = {
             "action": "paint_canvas",
             "mode": mode,

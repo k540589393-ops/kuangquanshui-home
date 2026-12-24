@@ -222,7 +222,7 @@ func _draw() -> void:
 	draw_rect(Rect2(16, 46, 112, 112), Color("#e8eee8"))
 	if preload("res://scripts/voxel/canvas_surface.gd").valid_grid(card.get("pixels")):
 		var art := preload("res://scripts/voxel/canvas_surface.gd").texture(card.pixels)
-		draw_texture_rect(art,Rect2(16,46,112,112),false)
+		draw_texture_rect(art,preload("res://scripts/voxel/canvas_surface.gd").fit(Rect2(16,46,112,112),art),false)
 	elif card.has("voxels"):
 		_model(card.voxels)
 	elif card.has("lengths"):

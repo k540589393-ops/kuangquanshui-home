@@ -109,6 +109,8 @@ func present(invitation) -> bool:
 
 
 func _area(pic: TextureRect) -> Rect2:
+	if pic.texture!=null:
+		return preload("res://scripts/voxel/canvas_surface.gd").fit(Rect2(Vector2.ZERO,pic.size),pic.texture)
 	var edge := minf(pic.size.x,pic.size.y)
 	return Rect2((pic.size-Vector2.ONE*edge)*0.5,Vector2.ONE*edge)
 

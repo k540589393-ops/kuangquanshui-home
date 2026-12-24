@@ -555,11 +555,13 @@ func get_item_interaction_point(item_id: String, point_name: String = "default",
 			"easel":
 				if point_name == "canvas_cell":
 					var pixels = get_item_state(item_id).get("pixel_grid", cfg.get("pixel_grid", []))
-					var side := 128 if pixels is Array and pixels.size() == 128 else 8
-					var step := 8.0 / side
-					var col := clampi(int(extra.get("col", 3)), 0, side-1)
-					var row := clampi(int(extra.get("row", 3)), 0, side-1)
-					local_pos = Vector3(1.0+(col+0.5)*step, 15.0-(row+0.5)*step, 8.05) * vs
+					var has_pixels:bool = pixels is Array and not pixels.is_empty() and pixels[0] is Array and not pixels[0].is_empty()
+					var w:int=pixels[0].size() if has_pixels else 8
+					var h:int=pixels.size() if has_pixels else 8
+					var step := 8.0 / maxi(w,h)
+					var col := clampf(float(extra.get("col",(w-1)*.5)),0.,w-1)
+					var row := clampf(float(extra.get("row",(h-1)*.5)),0.,h-1)
+					local_pos = Vector3(5.+(col+.5-w*.5)*step, 11.-(row+.5-h*.5)*step, 8.05) * vs
 				else:
 					local_pos = Vector3(5.0 * vs, 11.0 * vs, 8.05 * vs)
 				if point_name=="height_latch": local_pos=Vector3(.825,.665,.92)

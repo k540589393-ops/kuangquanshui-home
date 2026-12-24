@@ -421,11 +421,11 @@ func _draw_canvas(rect: Rect2) -> void:
 	var side := _art_texture.get_width()
 	var extent := minf(rect.size.y-16,rect.size.x*0.52)
 	var origin := rect.position+Vector2(16,(rect.size.y-extent)*0.5)
-	draw_texture_rect(_art_texture,Rect2(origin,Vector2.ONE*extent),false)
+	draw_texture_rect(_art_texture,preload("res://scripts/voxel/canvas_surface.gd").fit(Rect2(origin,Vector2.ONE*extent),_art_texture),false)
 	var ix := origin.x+extent+20
 	var status_cn := "创作中" if status_str == "in_progress" else ("已暂停" if status_str == "paused" else "已完成")
 	_text(Vector2(ix, rect.position.y + 38), "第 %d 笔 · %s" % [strokes.size(), status_cn], 18 if expanded else 14, TEAL, rect.end.x - ix - 12)
-	_text(Vector2(ix, rect.position.y + (76 if expanded else 66)), "%d / %d" % [_painted,side*side], 26 if expanded else 19, INK, rect.end.x - ix - 12, true)
+	_text(Vector2(ix, rect.position.y + (76 if expanded else 66)), "%d / %d" % [_painted,side*_art_texture.get_height()], 26 if expanded else 19, INK, rect.end.x - ix - 12, true)
 	_text(Vector2(ix, rect.position.y + (108 if expanded else 90)), "下一笔 #%d" % next_idx, 15 if expanded else 12, INK, rect.end.x - ix - 12, true)
 	var sw := 14.0 if expanded else 9.0
 	var step := 36.0 if expanded else 26.0

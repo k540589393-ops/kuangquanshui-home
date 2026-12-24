@@ -471,7 +471,7 @@ func _handle_use_furniture(body: Dictionary) -> Dictionary:
 	var iextra := {}
 	if imode == "sleep" and _can_observe_rest(body):
 		iextra["observed_rest"] = true
-	if body.get("paint_step") in ["continue","meal","pause","sample","pen","other","idea"]:
+	if body.get("paint_step") in ["continue","meal","pause","sample","pen","other","idea","wide","tall"]:
 		iextra.paint_step=body.paint_step
 	if body.has("stroke_cells"):
 		iextra["stroke_cells"] = body["stroke_cells"]
@@ -707,7 +707,7 @@ func _handle_update_canvas(body: Dictionary) -> Dictionary:
 
 	var state_patch := { "painting_progress": progress }
 	if pixel_grid != null:
-		if not preload("res://scripts/voxel/canvas_surface.gd").valid_grid(pixel_grid) or pixel_grid.size() not in [8,128]:
+		if not preload("res://scripts/voxel/canvas_surface.gd").valid_grid(pixel_grid):
 			return {"ok":false,"error":"invalid_pixel_grid"}
 		state_patch["pixel_grid"] = pixel_grid
 

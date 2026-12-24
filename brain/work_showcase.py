@@ -67,8 +67,9 @@ def draft(row, base, workspace):
         if not (art.get("status") == "in_progress" and art.get("artwork_id") == key
                 and same_canvas(receipt, art)
                 and count and receipt.get("ok") and receipt.get("stroke_count") == count
-                and receipt.get("artwork_id") == key and len(pixels) in (8, 128)
-                and all(isinstance(r, list) and len(r) == len(pixels) for r in pixels)
+                and receipt.get("artwork_id") == key and pixels and isinstance(pixels[0], list)
+                and (len(pixels) == len(pixels[0]) == 8 or 16 <= len(pixels) <= 256 and 16 <= len(pixels[0]) <= 256)
+                and all(isinstance(r, list) and len(r) == len(pixels[0]) for r in pixels)
                 and all(not p or re.fullmatch("#[0-9a-fA-F]{6}", p) for r in pixels for p in r)
                 and any(p for r in pixels for p in r)):
             return

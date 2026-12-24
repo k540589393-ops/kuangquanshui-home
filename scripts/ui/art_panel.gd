@@ -164,7 +164,7 @@ func _ready() -> void:
 	_button(turn,"上一幅",func(): _turn(-1))
 	_replay = _button(turn,"逐笔回放",_play,true)
 	_button(turn,"下一幅",func(): _turn(1))
-	_label(col,"新画布 128 × 128   ·   参考图只保留 64 × 64 色块。她到画架前可自行取用。",16,TEAL)
+	_label(col,"她可自选横幅、竖幅或方形画布。参考图保留 64 × 64 色块。",16,TEAL)
 	_large.color = Color("#0e242fef")
 	add_child(_large)
 	_large.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
@@ -207,8 +207,7 @@ func _browse() -> void:
 func import_reference(path: String) -> void:
 	if not visible or _studio == null or not _studio.available() or _changed or _studio.request_view()!=_snapshot:
 		return
-	if _supply.visible:
-		_set_grid([])
+	_set_grid([])
 	_hint.text = "请选择 12 MB 以内的 PNG、JPEG 或 WebP"
 	var image:=load_picture(path)
 	if image!=null:
@@ -325,7 +324,7 @@ func _turn(offset: int) -> void:
 	_picture.texture = Studio.Surface.texture(art.grid)
 	_replay.disabled = art.strokes.is_empty()
 	var status: String = {"completed":"已完成","paused":"暂存"}.get(art.status,"创作中")
-	_stats.text = "%s   ·   %d 笔   ·   %d × %d" % [status,art.strokes.size(),art.grid.size(),art.grid.size()]
+	_stats.text = "%s   ·   %d 笔   ·   %d × %d" % [status,art.strokes.size(),art.grid[0].size(),art.grid.size()]
 
 
 func _play() -> void:
@@ -336,7 +335,7 @@ func _play() -> void:
 		return
 	_cursor = 0
 	_delay = 0
-	_picture.texture = Studio.Surface.texture([],_paintings[_index].grid.size())
+	_picture.texture = Studio.Surface.texture([],_paintings[_index].grid.size(),1.,_paintings[_index].grid[0].size())
 	_replay.text = "看原画"
 
 
@@ -360,8 +359,17 @@ func _process(delta: float) -> void:
 			var stamp := FileAccess.get_sha256(path) if FileAccess.file_exists(path) else ""
 			if _stamp != stamp:
 				_stamp = stamp
-				_paintings = _studio.paintings()
-				_index = 0
+				var selected:String = "" if _paintings.is_empty() else _paintings[_index].id
+				var fresh:Array = _studio.paintings()
+				var found:=fresh.find_custom(func(p): return p.id==selected)
+				if _large.visible and found>=0:
+					_stamp = "pinned"
+					return
+				if found<0:
+					_large.hide()
+					_detail.texture=null
+				_paintings = fresh
+				_index = maxi(0,found)
 				_turn(0)
 		return
 	_delay -= delta

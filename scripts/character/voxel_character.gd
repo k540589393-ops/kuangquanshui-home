@@ -807,6 +807,8 @@ func _update_face_expression() -> void:
 			eff_blink=maxf(eff_blink,.48*smoothstep(.85,1.,sin(t*3.)))
 		elif _current_pose=="cat_play" and household_contact:
 			eff_happy=maxf(eff_happy,.68)
+		elif _current_pose=="paint_inspect":
+			eff_blink=maxf(eff_blink,.23*smoothstep(.65,1.,sin(_anim_time*2.)))
 		elif _current_pose in ["paint","computer_type","read"]:
 			eff_blink=maxf(eff_blink,.19*smoothstep(.5,1.,sin(t*1.8)))
 		elif quiet_rest and _current_pose=="lounge_sit":
@@ -1347,7 +1349,7 @@ func _painting_stance() -> void:
 		add_child(_paint_seat)
 	_paint_seat.show()
 	# Place the stool once for this paper height, independent of stroke coordinates.
-	var center:=_interact_room.get_item_interaction_point(_interact_item_id,"canvas_cell",{"col":64,"row":64})
+	var center:=_interact_room.get_item_interaction_point(_interact_item_id,"canvas_cell",{})
 	var offset:=0.
 	if center.get("ok",false) and is_instance_valid(_brush_prop):
 		var tip:Node3D=_brush_prop.get_child(1)
@@ -1936,9 +1938,11 @@ func _pose_targets(delta: float) -> void:
 						_aim_brush(target_pt,in_contact)
 						aim_ok = true
 				if not aim_ok:
-					_right_arm.rotation.x = -1.25 + sin(_anim_time * 6.0) * 0.14
+					_current_pose = "paint_inspect"
+					_stroke_timer = 0.0
+					_right_arm.rotation.x = -0.25
 				_head_pivot.rotation.x = -0.05
-				_head_pivot.rotation.z = sin(_anim_time * 2.2) * 0.04
+				_head_pivot.rotation.z = sin(_anim_time * 2.2) * 0.04 + (.025 if paint_step=="wide" else 0.)
 				if _stroke_timer >= 0.70:
 					_stroke_timer = 0.0
 					_stroke_cursor += 1

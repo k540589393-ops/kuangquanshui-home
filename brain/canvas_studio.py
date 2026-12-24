@@ -6,7 +6,7 @@
   - 题目、颜色、位置、笔触、擦改、暂停或完成均由运行中的矿泉水自主决定，零预设图案。
   - 按 artwork_id 独立持久化画布（data/works/canvases/<artwork_id>.json）与当前活跃画布指针
     （data/works/canvases/active_canvas.json）：
-      * pixels: 128×128 二维数组（兼容旧版 8×8），未上色格为 ""，已上色格为 "#RRGGBB"
+      * pixels: 按作品宽高保存的二维数组（兼容旧版 8×8），未上色格为 ""，已上色格为 "#RRGGBB"
       * strokes: 真实执行过的每一步工具操作（含单调递增 stroke_index: 1, 2, 3...、时间、op、参数）
       * next_stroke_index: 断点续画序号
       * status: "in_progress" | "paused" | "completed"
@@ -111,14 +111,25 @@ def _sync_to_godot_easel(canvas: dict) -> dict:
         return {"ok": False, "error": str(e)}
 
 
+def _publish_sheet(cdir, canvas, sync_room):
+    """A display failure must not undo a committed sheet or replay its strokes."""
+    try:
+        _atomic_write_json(cdir / "active_canvas.json", canvas)
+        return _sync_to_godot_easel(canvas) if sync_room else {"skipped": True}
+    except OSError as exc:
+        return {"ok": False, "error": type(exc).__name__}
+
+
 def create_canvas(
     artwork_id: str,
     title: str,
     wish_id: str = "",
     data_dir: Path | None = None,
     sync_room: bool = True,
-    *, operations: list[dict] | None = None, meal: dict | None = None, tool: dict | None = None, source: dict | None = None,
+    *, width: int = SIZE, height: int = SIZE, operations: list[dict] | None = None, meal: dict | None = None, tool: dict | None = None, source: dict | None = None,
 ) -> dict:
+    if any(type(n) is not int or not 16 <= n <= 256 for n in (width, height)):
+        return {"ok": False, "error_code": "invalid_canvas_dimensions"}
     safe_id = re.sub(r"[^a-zA-Z0-9_-]", "_", artwork_id).strip("_") or f"art_{int(datetime.datetime.now().timestamp())}"
     target = _canvas_path(safe_id, data_dir)
     if safe_id.lower() == "active_canvas" or target.exists() or target.is_symlink():
@@ -131,9 +142,9 @@ def create_canvas(
         "artwork_id": safe_id,
         "title": title.strip() or "无题",
         "wish_id": wish_id.strip(),
-        "width": SIZE,
-        "height": SIZE,
-        "pixels": [["" for _ in range(SIZE)] for _ in range(SIZE)],
+        "width": width,
+        "height": height,
+        "pixels": [["" for _ in range(width)] for _ in range(height)],
         "strokes": [],
         "next_stroke_index": 1,
         "status": "in_progress",
@@ -150,9 +161,10 @@ def create_canvas(
         return _paint(canvas, operations, target, data_dir, sync_room, False, meal=meal, tool=tool)
     cdir = _canvas_dir(data_dir)
     _atomic_write_json(target, canvas)
-    _atomic_write_json(cdir / "active_canvas.json", canvas)
-    room_res = _sync_to_godot_easel(canvas) if sync_room else {"skipped": True}
-    return {"ok": True, "canvas": canvas, "room_sync": room_res}
+    room_res = _publish_sheet(cdir, canvas, sync_room)
+    return {"ok": True, "canvas": canvas, "room_sync": room_res,
+            "width": width, "height": height, "artwork_id":safe_id,
+            "saved_version": hashlib.sha256(target.read_bytes()).hexdigest()}
 
 
 def list_canvases(data_dir: Path | None = None) -> list[dict]:
@@ -168,6 +180,8 @@ def list_canvases(data_dir: Path | None = None) -> list[dict]:
         try:
             raw = p.read_bytes()
             c = json.loads(raw)
+            if c.get("artwork_id") != p.stem:
+                continue
             painted = sum(1 for row in c.get("pixels", []) for cell in row if cell)
             out.append({
                 "artwork_id": c.get("artwork_id", p.stem),
@@ -178,7 +192,7 @@ def list_canvases(data_dir: Path | None = None) -> list[dict]:
                 "next_stroke_index": c.get("next_stroke_index"),
                 "meal_sketch": bool(c.get("meal_reference")),
                 **({"inspired_by": c["inspired_by"]} if c.get("inspired_by") else {}),
-                "width": len(c["pixels"]),
+                "width": len(c["pixels"][0]), "height": len(c["pixels"]),
                 "painted_pixels": painted,
                 "updated_at": c.get("updated_at", ""),
             })
@@ -203,9 +217,9 @@ def read_canvas(artwork_id: str = "", data_dir: Path | None = None) -> dict:
         "title": canvas["title"],
         "status": canvas["status"],
         "painted_pixels": painted,
-        "width": len(canvas["pixels"]),
+        "width": len(canvas["pixels"][0]),
         "height": len(canvas["pixels"]),
-        "total_pixels": len(canvas["pixels"]) ** 2,
+        "total_pixels": len(canvas["pixels"]) * len(canvas["pixels"][0]),
         "stroke_count": len(canvas["strokes"]),
         "next_stroke_index": canvas["next_stroke_index"],
         "palette": palette,
@@ -218,12 +232,13 @@ def preview(grid, side=32):
     """Bound text context even for a photograph. Preserve thin strokes on blank paper."""
     if not grid:
         return {}
-    n = len(grid)
-    step = max(1, n // side)
+    w, h = len(grid[0]), len(grid)
+    n = max(w,h)
+    step = max(1, math.ceil(n / side))
     rows = []
-    for y in range(0, n, step):
+    for y in range(0, h, step):
         row = []
-        for x in range(0, n, step):
+        for x in range(0, w, step):
             colors = Counter(c for line in grid[y:y+step] for c in line[x:x+step] if c)
             row.append(colors.most_common(1)[0][0] if colors else "")
         rows.append(row)
@@ -240,7 +255,7 @@ def preview(grid, side=32):
                 color = rgb(c)
                 codes[c] = keys[min(range(len(values)), key=lambda i: sum(
                     (a-b)**2 for a, b in zip(values[i], color)))]
-    return {"side": n, "step": step, "palette": dict(zip(keys, palette)),
+    return {"side": n, "width": w, "height": h, "step": step, "palette": dict(zip(keys, palette)),
             "rows": ["".join(codes[c] for c in row) for row in rows]}
 
 
@@ -256,10 +271,10 @@ def canvas_context(c):
     return result
 
 
-def _check_xy(x: int, y: int, size: int) -> tuple[int, int]:
+def _check_xy(x: int, y: int, width: int, height: int) -> tuple[int, int]:
     ix, iy = int(x), int(y)
-    if not (0 <= ix < size and 0 <= iy < size):
-        raise ValueError(f"Canvas coordinate out of bounds 0..{size-1}: ({ix}, {iy})")
+    if not (0 <= ix < width and 0 <= iy < height):
+        raise ValueError(f"Canvas coordinate out of bounds {width}x{height}: ({ix}, {iy})")
     return ix, iy
 
 
@@ -306,16 +321,17 @@ def apply_strokes(
     return _paint(canvas, operations, cpath, data_dir, sync_room, complete, prior=version, tool=tool)
 
 
-def _raster(op, item, size):
+def _raster(op, item, width, height):
+    size = max(width, height)
     def xy(x, y):
-        return _check_xy(x, y, size)
+        return _check_xy(x, y, width, height)
 
     def disk(x, y, radius):
         if not 0 <= radius <= size:
             raise ValueError("invalid radius")
-        for yy in range(max(0, y-radius), min(size, y+radius+1)):
+        for yy in range(max(0, y-radius), min(height, y+radius+1)):
             dx = math.isqrt(radius**2 - (y-yy)**2)
-            for xx in range(max(0, x-dx), min(size, x+dx+1)):
+            for xx in range(max(0, x-dx), min(width, x+dx+1)):
                 yield xx, yy
 
     def line(a, b, radius=0):
@@ -332,9 +348,9 @@ def _raster(op, item, size):
         rx, ry = int(item["rx"]), int(item["ry"])
         if not (1 <= rx <= size and 1 <= ry <= size):
             raise ValueError("invalid ellipse radii")
-        for yy in range(max(0, y-ry), min(size, y+ry+1)):
+        for yy in range(max(0, y-ry), min(height, y+ry+1)):
             dx = math.isqrt(rx**2 * (ry**2 - (yy-y)**2) // (ry**2))
-            for xx in range(max(0, x-dx), min(size, x+dx+1)):
+            for xx in range(max(0, x-dx), min(width, x+dx+1)):
                 yield xx, yy
     elif op == "polygon":
         points = item["points"]
@@ -344,7 +360,7 @@ def _raster(op, item, size):
         edges = list(zip(points, points[1:]+points[:1]))
         for a, b in edges:
             yield from line(a, b)
-        for y in range(size):
+        for y in range(height):
             hits = sorted(x0+(y-y0)*(x1-x0)/(y1-y0) for (x0,y0),(x1,y1) in edges
                           if min(y0,y1) <= y < max(y0,y1))
             for left, right in zip(hits[::2], hits[1::2]):
@@ -362,7 +378,7 @@ def _raster(op, item, size):
                 w, h = int(item.get("w",1)), int(item.get("h",1))
                 if min(w,h) < 1:
                     raise ValueError("rect requires positive width and height")
-                b = xy(min(size-1,a[0]+w-1), min(size-1,a[1]+h-1))
+                b = xy(min(width-1,a[0]+w-1), min(height-1,a[1]+h-1))
         if op == "line":
             radius = int(item.get("r", 0))
             if radius > 12:
@@ -392,8 +408,13 @@ def _paint(canvas, operations, cpath, data_dir, sync_room, complete, *, prior=No
     original = [row[:] for row in pixels]
     first = canvas["next_stroke_index"]
     paused = canvas.get("status") == "paused" and bool(canvas["strokes"])
-    size = len(pixels)
-    if size not in (8, SIZE) or any(len(row) != size for row in pixels):
+    height = len(pixels)
+    width = len(pixels[0]) if pixels else 0
+    size = max(width, height)
+    if ((width, height) != (8,8) and not (16 <= min(width,height) <= size <= 256)
+            or any(len(row) != width for row in pixels)
+            or canvas.get("width", width) != width or canvas.get("height", height) != height
+            or canvas["artwork_id"] != cpath.stem):
         raise ValueError("Unsupported canvas dimensions")
     if not isinstance(operations, list) or len(operations) > 256:
         raise ValueError("Use at most 256 operations per batch")
@@ -402,7 +423,7 @@ def _paint(canvas, operations, cpath, data_dir, sync_room, complete, *, prior=No
     for item in operations:
         op = str(item.get("op", "dot")).strip().lower()
         color = "" if op == "erase" else _check_color(item["color"])
-        cells = list(dict.fromkeys(_raster(op, item, size)))
+        cells = list(dict.fromkeys(_raster(op, item, width, height)))
         for x,y in cells:
             pixels[y][x] = color
         record = {"stroke_index": canvas["next_stroke_index"], "timestamp": now,
@@ -455,9 +476,7 @@ def _paint(canvas, operations, cpath, data_dir, sync_room, complete, *, prior=No
     saved = cpath.read_bytes()
     if json.loads(saved) != json.loads(json.dumps(canvas)):
         return {"ok": False, "error_code": "canvas_readback_unknown"}
-    _atomic_write_json(cdir / "active_canvas.json", canvas)
-
-    room_res = _sync_to_godot_easel(canvas) if sync_room else {"skipped": True}
+    room_res = _publish_sheet(cdir, canvas, sync_room)
     painted = sum(1 for row in pixels for cell in row if cell)
     return {
         "ok": True,
@@ -471,7 +490,7 @@ def _paint(canvas, operations, cpath, data_dir, sync_room, complete, *, prior=No
         "new_subject": new_subject,
         "drawing_tool": tool["kind"] if tool else "",
         "brush_path": path,
-        "width": size,
+        "width": width, "height": height,
         "pixel_version": hashlib.sha256(json.dumps(pixels).encode()).hexdigest()[:16],
         "stroke_count": len(canvas["strokes"]),
         "next_stroke_index": canvas["next_stroke_index"],
@@ -495,6 +514,8 @@ def set_canvas_status(
     canvas = json.loads(cpath.read_text(encoding="utf-8"))
     if error := _blocked(data_dir, cpath, canvas):
         return error
+    if canvas.get("artwork_id") != cpath.stem:
+        return {"ok": False, "error_code":"canvas_id_mismatch"}
     if status == "paused" and canvas.get("status") == "completed":
         return {"ok": False, "error_code": "canvas_already_completed"}
     canvas["status"] = status
@@ -503,12 +524,12 @@ def set_canvas_status(
     if error := _blocked(data_dir, cpath, canvas):
         return error
     _atomic_write_json(cpath, canvas)
-    _atomic_write_json(cdir / "active_canvas.json", canvas)
-    room_res = _sync_to_godot_easel(canvas) if sync_room else {"skipped": True}
+    room_res = _publish_sheet(cdir, canvas, sync_room)
     return {
         "ok": True,
         "artwork_id": canvas["artwork_id"],
         "status": status,
+        "saved_version":hashlib.sha256(cpath.read_bytes()).hexdigest(),
         "stroke_count": len(canvas["strokes"]),
         "next_stroke_index": canvas["next_stroke_index"],
         "room_sync": room_res,

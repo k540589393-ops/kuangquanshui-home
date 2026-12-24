@@ -95,6 +95,8 @@ def offer(ticket, payload):
 def update(st, choice, ticket):
     if not details.enabled(st):
         return
+    if "fun" in st["enabled"] and choice.get("pursuit") == "":
+        details.channel(st, "fun").pop("pursuit", None)
     if "fun" in st["enabled"] and "active_notes" in ticket:
         d = details.channel(st, "fun")
         d["growth"] = ticket["counts"]

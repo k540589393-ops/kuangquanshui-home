@@ -188,7 +188,7 @@ func answer(snapshot: Dictionary, choice: String, topic := "", grid := []) -> bo
 	var card := _card
 	match choice:
 		"provided":
-			if not card.is_empty() or topic.length()>120 or grid.size()!=REFERENCE or not Surface.valid_grid(grid) \
+			if not card.is_empty() or topic.length()>120 or grid.size()!=REFERENCE or not Surface.valid_grid(grid) or grid[0].size()!=REFERENCE \
 					or _home._find_fixture("easel").is_empty():
 				return false
 			card = {"topic":topic.strip_edges(),"grid":grid.duplicate(true),"request_id":req.id}
@@ -208,7 +208,7 @@ func answer(snapshot: Dictionary, choice: String, topic := "", grid := []) -> bo
 
 
 func save_card(topic: String, grid: Array, withdraw := false) -> bool:
-	if not available() or topic.length() > 120 or (not grid.is_empty() and not Surface.valid_grid(grid)):
+	if not available() or topic.length() > 120 or (not grid.is_empty() and (not Surface.valid_grid(grid) or grid.size()!=grid[0].size() or grid.size() not in [8,REFERENCE,128])):
 		return false
 	var card := {}
 	if not withdraw:
@@ -264,7 +264,7 @@ func paintings(private_access:=false) -> Array:
 		var art: Dictionary = parser.data
 		if not Surface.valid_grid(art.get("pixels")) or not art.get("strokes") is Array or not art.get("artwork_id") is String:
 			continue
-		if art.artwork_id==_home.objects.clipped(): continue
+		if art.artwork_id+".json"!=name or art.artwork_id==_home.objects.clipped(): continue
 		if not private_access and _home.resident_screen.hidden(str(art.get("updated_at",""))): continue
 		result.append({"id":art.artwork_id,"title":str(art.get("title","无题")).left(64),
 				"grid":art.pixels,"strokes":art.strokes,"status":art.get("status",""),
